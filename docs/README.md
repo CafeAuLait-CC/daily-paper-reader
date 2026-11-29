@@ -48,7 +48,7 @@
 <section class="dpr-home-dashboard-card dpr-home-report-card">
   <div class="dpr-home-dashboard-header">
     <div>
-      <span class="dpr-home-dashboard-kicker">2026-11-28</span>
+      <span class="dpr-home-dashboard-kicker">2026-11-29</span>
       <h3 class="dpr-home-dashboard-title">今日汇总</h3>
     </div>
     <strong class="dpr-home-dashboard-count">共 1 篇</strong>
@@ -58,7 +58,7 @@
     <div class="dpr-home-dashboard-stat"><dt>精读</dt><dd>0</dd></div>
     <div class="dpr-home-dashboard-stat"><dt>速读</dt><dd>1</dd></div>
   </dl>
-  <p class="dpr-home-dashboard-body">最近更新：2026-11-28 02:40:52 UTC<br>状态：成功</p>
+  <p class="dpr-home-dashboard-body">最近更新：2026-11-29 00:45:26 UTC<br>状态：成功</p>
 </section>
 <section class="dpr-home-dashboard-card dpr-home-brief-card">
   <div class="dpr-home-dashboard-header">
@@ -69,9 +69,9 @@
     <strong class="dpr-home-dashboard-count">AI</strong>
   </div>
   <div class="dpr-home-dashboard-body">
-<p>今日仅筛出1篇速读、0篇精读，焦点落在《Sub-Riemannian flow matching》。</p>
-<p>唯一可看方向是 sub-Riemannian 几何与 flow matching 的结合，但6.0分属中等，适合先扫摘要判断是否契合兴趣。</p>
-<p>普通读者可先补一点 flow matching 与 sub-Riemannian 的基础概念，再决定是否投入精读。</p>
+<p>今天扫读了 1 篇论文，重点了解文本到动作生成中的细粒度控制方法，暂无精读。</p>
+<p>最值得看的是《MinPair》提出的“实测最小对”思路，它用可测量的最小差异对来精确控制动作生成，但 6.0 分说明其成熟度一般。</p>
+<p>普通读者可先记住这个方向，等有更完整评测或开源实现后再深入，不必急于精读。</p>
   </div>
 </section>
 <section class="dpr-home-dashboard-card dpr-home-deep-card">
@@ -96,7 +96,7 @@
     <strong class="dpr-home-dashboard-count">1 篇</strong>
   </div>
   <div class="dpr-home-dashboard-body">
-<ul class="dpr-home-dashboard-paper-list"><li><span class="dpr-home-dashboard-paper-title" title="Sub-Riemannian flow matching">Sub-Riemannian flow matching</span></li></ul>
+<ul class="dpr-home-dashboard-paper-list"><li><span class="dpr-home-dashboard-paper-title" title="MinPair: Measured Minimal Pairs for Fine-Grained Control in Text-to-Motion Generation">MinPair: Measured Minimal Pairs for Fine-Grained Control in Text-to-Motion Generation</span></li></ul>
   </div>
   <div class="dpr-home-dashboard-tags"><span class="dpr-home-dashboard-tag">dmg <strong>1</strong></span></div>
 </section>
