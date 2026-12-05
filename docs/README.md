@@ -48,17 +48,17 @@
 <section class="dpr-home-dashboard-card dpr-home-report-card">
   <div class="dpr-home-dashboard-header">
     <div>
-      <span class="dpr-home-dashboard-kicker">2026-12-04</span>
+      <span class="dpr-home-dashboard-kicker">2026-12-05</span>
       <h3 class="dpr-home-dashboard-title">今日汇总</h3>
     </div>
-    <strong class="dpr-home-dashboard-count">共 4 篇</strong>
+    <strong class="dpr-home-dashboard-count">共 7 篇</strong>
   </div>
   <dl class="dpr-home-dashboard-stats">
     <div class="dpr-home-dashboard-stat"><dt>累计更新</dt><dd>1 次</dd></div>
-    <div class="dpr-home-dashboard-stat"><dt>精读</dt><dd>0</dd></div>
-    <div class="dpr-home-dashboard-stat"><dt>速读</dt><dd>4</dd></div>
+    <div class="dpr-home-dashboard-stat"><dt>精读</dt><dd>2</dd></div>
+    <div class="dpr-home-dashboard-stat"><dt>速读</dt><dd>5</dd></div>
   </dl>
-  <p class="dpr-home-dashboard-body">最近更新：2026-12-04 09:56:47 UTC<br>状态：成功</p>
+  <p class="dpr-home-dashboard-body">最近更新：2026-12-05 01:24:32 UTC<br>状态：成功</p>
 </section>
 <section class="dpr-home-dashboard-card dpr-home-brief-card">
   <div class="dpr-home-dashboard-header">
@@ -69,9 +69,7 @@
     <strong class="dpr-home-dashboard-count">AI</strong>
   </div>
   <div class="dpr-home-dashboard-body">
-<p>今日速读 4 篇、无精读，重点集中在双人交互视频与 3D 动作生成、黎曼流匹配耦合、动作 tokenization 三个方向。</p>
-<p>最值得看的是《RoCoCo》（7.0/10）：用角色可控的协同生成统一视频与 3D 动作，适合关注双人互动动画的读者；另两篇（6.0/10）分别从圆形切片传输耦合和内容—时序解耦切入生成建模基础问题。</p>
-<p>普通读者可先翻 RoCoCo 的演示与角色控制方式，再按兴趣选读后两篇的方法部分，判断是否与自己的任务相关。</p>
+<p>今日精选7篇，精读2篇、速读5篇，聚焦文本驱动动作生成与视频驱动动画。最值得看的是8.0分的《Long-Form Joint Speech and Gesture Synthesis from Text with Diffusion Forcing》与《RoboMo》，分别探索长时语音手势联合合成和人形运动生成与全身动力学的桥接。普通读者可先读这两篇精读论文，再按兴趣浏览视频网格动画与语言驱动人-场景交互方向。</p>
   </div>
 </section>
 <section class="dpr-home-dashboard-card dpr-home-deep-card">
@@ -80,12 +78,12 @@
       <span class="dpr-home-dashboard-kicker">今日累计</span>
       <h3 class="dpr-home-dashboard-title">精读推荐</h3>
     </div>
-    <strong class="dpr-home-dashboard-count">0 篇</strong>
+    <strong class="dpr-home-dashboard-count">2 篇</strong>
   </div>
   <div class="dpr-home-dashboard-body">
-<p class="dpr-home-dashboard-empty">今日暂无推荐。</p>
+<ul class="dpr-home-dashboard-paper-list"><li><span class="dpr-home-dashboard-paper-title" title="Long-Form Joint Speech and Gesture Synthesis from Text with Diffusion Forcing">Long-Form Joint Speech and Gesture Synthesis from Text with Diffusion Forcing</span></li><li><span class="dpr-home-dashboard-paper-title" title="RoboMo: Bridging Humanoid Motion Generation and Whole-Body Dynamics via a Motion-Tracker-Guided Differentiable World Model">RoboMo: Bridging Humanoid Motion Generation and Whole-Body Dynamics via a Motion-Tracker-Guided Differentiable World Model</span></li></ul>
   </div>
-
+  <div class="dpr-home-dashboard-tags"><span class="dpr-home-dashboard-tag">dmg <strong>2</strong></span></div>
 </section>
 <section class="dpr-home-dashboard-card dpr-home-skim-card">
   <div class="dpr-home-dashboard-header">
@@ -93,12 +91,12 @@
       <span class="dpr-home-dashboard-kicker">今日累计</span>
       <h3 class="dpr-home-dashboard-title">速读推荐</h3>
     </div>
-    <strong class="dpr-home-dashboard-count">4 篇</strong>
+    <strong class="dpr-home-dashboard-count">5 篇</strong>
   </div>
   <div class="dpr-home-dashboard-body">
-<ul class="dpr-home-dashboard-paper-list"><li><span class="dpr-home-dashboard-paper-title" title="RoCoCo: Role-Controllable Co-Generation of Video and 3D Motion for Two-Person Interactions">RoCoCo: Role-Controllable Co-Generation of Video and 3D Motion for Two-Person Interactions</span></li><li><span class="dpr-home-dashboard-paper-title" title="Circularly Sliced Transport Couplings for Riemannian Flow Matching">Circularly Sliced Transport Couplings for Riemannian Flow Matching</span></li><li><span class="dpr-home-dashboard-paper-title" title="Pace Motion Your Way: Decoupling Content and Timing in Motion Tokenization">Pace Motion Your Way: Decoupling Content and Timing in Motion Tokenization</span></li></ul>
+<ul class="dpr-home-dashboard-paper-list"><li><span class="dpr-home-dashboard-paper-title" title="Anchor4D: Geodesic-Aware Attention for Video-Driven Mesh Animation">Anchor4D: Geodesic-Aware Attention for Video-Driven Mesh Animation</span></li><li><span class="dpr-home-dashboard-paper-title" title="ENACT: Single-Image Human-Scene Interaction Motion from Language via Foundation-Model Orchestration">ENACT: Single-Image Human-Scene Interaction Motion from Language via Foundation-Model Orchestration</span></li><li><span class="dpr-home-dashboard-paper-title" title="ManyBody: Towards Physics in Body-Aware Text-to-Motion Generation">ManyBody: Towards Physics in Body-Aware Text-to-Motion Generation</span></li></ul>
   </div>
-  <div class="dpr-home-dashboard-tags"><span class="dpr-home-dashboard-tag">dmg <strong>4</strong></span></div>
+  <div class="dpr-home-dashboard-tags"><span class="dpr-home-dashboard-tag">dmg <strong>5</strong></span></div>
 </section>
 </div>
 

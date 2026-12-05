@@ -1,0 +1,1432 @@
+ENACT: Single-Image Human-Scene Interaction
+Motion from Language via Foundation-Model
+Orchestration
+Sreehari Rajan1
+Kunal Bhosikar1
+Charu Sharma1
+Nikos Athanasiou2
+1Machine Learning Lab, IIIT Hyderabad
+2Max Planck Institute for Intelligent Systems, Germany
+"A person reaches his hand to turn 
+off the stove, turns around and 
+opens the fridge using one hand,  
+turns around and reaches his hand 
+to turn off the water tap, turns 
+around and bend down and 
+reaches his hand to turn on the 
+oven.”
+1
+2
+3
+4
+opens the fridge 
+turn off the stove
+turn off the water tap
+turn on the oven
+Inputs
+Key frame Constraints & Trajectory 
+Generated Motion
+Figure 1: ENACT synthesizes scene-aware human-scene interaction motion from a single image and a free-form
+sentence. Left: a casual kitchen image and a four-step instruction. Center: the system parses the instruction into
+a sparse set of contact keyframes and resolves each keyframe to a contact-consistent pose on the reconstructed
+scene. Right: a constraint-aware diffusion model fills the motion between keyframes, producing one continuous
+sequence (walk to the stove, turn to the fridge, return to the tap, and bend to the oven). No stage is trained on
+HSI data.
+Abstract
+Given a single image of a room and a sentence such as “a person walks to the
+black armchair and sits down,” producing a 3D motion sequence of a virtual
+person performing the described action is out of reach for existing methods. Scene-
+conditioned methods need hours of paired (scene, motion, language) capture.
+Zero-shot methods need a pre-scanned 3D scene. Image-based methods produce
+only static poses. We propose a training-free pipeline that synthesizes scene-
+aware human-scene interaction (HSI) motion from a single RGB image and a
+free-form text prompt, with no HSI-specific training and no pre-scanned 3D scene.
+The key observation is that every needed capability already exists as a frozen
+foundation model: the bottleneck is composition, not capability. Our method,
+ENACT, uses a vision-language model (VLM) for high-level reasoning. The VLM
+parses the input image and prompt into one structured keyframe per sentence,
+listing the action verb, the body part, the target object, a six-bin contact yaw, an
+image-edit prompt, and a foot-grounding flag. The keyframe then drives seven
+frozen specialists: a monocular 3D model for the scene point cloud, an open-
+vocabulary segmenter for object localization, a single-view mesh reconstructor for
+object geometry, an instruction-following image editor for a synthetic interaction
+image, an image-conditioned human-mesh recoverer for pose initialization, a 2D-
+grounded 3D contact predictor for object affordance, and a constraint-conditioned
+motion diffusion model for motion synthesis. Per-keyframe contact poses are
+optimized under a whole-body diffusion prior, and the motion diffusion model
+40th Conference on Neural Information Processing Systems (NeurIPS 2026).
+arXiv:2612.02234v2  [cs.CV]  2 Dec 2026
+
+
+connects successive keyframes into one continuous motion. ENACT achieves
+the lowest mean and maximum scene penetration and the lowest foot sliding
+among all baselines on a standard HSI benchmark, despite consuming the smallest
+input. ENACT also generalizes to a synthetic dataset and to in-the-wild phone
+images, including chained multi-step interactions. Code will be released at https:
+//sreeharirajan.github.io/projects/ENACT/.
+1
+Introduction
+Producing realistic human motion inside real-world 3D environments is a key requirement for
+embodied AI applications, including household robotics, character animation, and immersive AR.
+State-of-the-art human-scene interaction (HSI) methods address this requirement by training scene-
+conditioned motion generators on paired data inside scanned 3D environments. The remaining
+bottleneck for scaling HSI to real applications is no longer motion synthesis itself, but the cost of
+acquiring matched 3D scenes for every environment in which the synthesized humans should act.
+Our goal is to lift that bottleneck: given a single RGB image of an indoor scene and a free-form text
+instruction, we synthesize a 3D motion sequence of a person performing the described action inside
+the depicted scene. As a running example, Fig. 1 shows a casual kitchen image together with an
+instruction to turn off the stove, open the fridge, turn off the water tap, and turn on the oven. The
+desired output is a 3D motion sequence in which a virtual person performs exactly that action, with
+feet on the floor, no walking through the counter, and the right body part in contact with the right
+appliance at each stop.
+The image-and-text input modality fits how interaction tasks are described in practice. Casual images
+of indoor environments already exist by the billion, and capturing an additional image requires no
+specialized hardware. Text instructions are a natural medium for describing what a person should
+do in a scene, and at deployment a text instruction is already the form in which the request arrives,
+e.g., from a household robot’s voice interface or from an animator’s prompt box. The combination of
+an image and a text instruction therefore avoids motion capture and 3D scanning, and matches the
+deployment interface of many downstream applications.
+No prior approach covers this combination of inputs. Scene-conditioned methods [1–5] train on
+paired data inside scanned 3D environments, and accept neither casual images nor full instruction
+freedom. Zero-shot methods relax training, but retain the 3D scan: GenZI [6] and ZeroHSI [7] both
+consume pre-built 3D geometry. Image-based methods focus on static pose reconstruction rather than
+motion synthesis. PhySIC [8] recovers a contact-consistent body from one frame, and InHabit [9]
+populates known 3D scenes using foundation-model image priors. Neither PhySIC nor InHabit
+produces animated motion.
+We formulate scene-aware HSI motion as a decomposition of the task into three stages: high-level
+reasoning, geometric grounding, and motion synthesis. In the first stage, a vision-language model
+(VLM) reasons jointly about the image and the text and produces a structured plan that describes
+what the person should do in the scene. In the second stage, the plan is grounded in 3D geometry
+through a per-keyframe optimization that yields an SMPL-X contact pose at the moment of contact
+with each target object. In the third stage, a constraint-conditioned motion diffusion model fills the
+frames between successive contact poses into one continuous SMPL-X motion sequence. Every
+component along the three stages is a pre-trained foundation model; no model is trained for the HSI
+task.
+The three stages are realized by one VLM and seven frozen specialist models. The VLM (Qwen3-
+VL [10]) parses the image and the text into one structured keyframe per sentence (Eq. 1 in Sec. 3).
+Each keyframe is then resolved by six perception specialists: a monocular 3D model (MoGe [11], with
+metric scale from MoGe-2 [12]) recovers the metric scene point cloud; an open-vocabulary segmenter
+(Grounded-SAM [13–15]) localizes the target object and the floor in the input image; a single-view
+mesh reconstructor (SAM 3D [16]) recovers complete object geometry; an instruction-following
+image editor (FLUX-Kontext [17]) inserts a synthetic person performing the described interaction
+into the input image; an image-conditioned human-mesh recoverer (GVHMR [18]) initializes the
+body pose from the edited image; and a 2D-grounded 3D contact predictor (InteractVLM [19])
+emits the per-vertex object affordance. A per-keyframe optimizer with a whole-body pose prior [20]
+combines these signals into the final contact-frame body. A constraint-conditioned motion diffusion
+2
+
+
+model (Kimodo [21]), the seventh specialist, connects successive keyframes into one SMPL-X motion
+sequence. MoGe-2 supplies the metric scale and DPoser-X the pose prior. ENACT (Fig. 2) is the
+resulting framework.
+On the AnyInteraction benchmark [7], ENACT achieves the lowest mean and maximum scene
+penetration and the lowest foot sliding among all baselines, despite operating on the smallest input.
+Per-stage ablations isolate affordance snapping as the dominant contributor to penetration reduction.
+The image-conditioned pose initializer and the whole-body pose prior together drive most of the
+foot-sliding improvement. ENACT generalizes qualitatively to synthetic scenes from TRUMANS [2]
+and to in-the-wild phone images.
+Contributions. (i) The first method, to the best of our knowledge, that synthesizes scene-aware HSI
+motion from a single in-the-wild RGB image and a free-form language instruction, with no HSI-
+specific training and no pre-scanned 3D scene. (ii) A reformulation of HSI synthesis from a training
+problem into a three-stage decomposition (high-level VLM reasoning, geometric grounding into
+per-keyframe contact poses, and constraint-conditioned motion synthesis), realized by orchestrating
+one VLM and seven independently trained frozen foundation models. (iii) Quantitative evidence on
+AnyInteraction that this training-free decomposition matches or beats baselines consuming full 3D
+scenes (lower penetration depth and foot sliding), per-stage ablations of the contact-driven optimizer,
+and qualitative generalization to synthetic scenes and in-the-wild images.
+2
+Related Work
+Scene-aware human motion synthesis. State-of-the-art HSI methods train scene-conditioned policies
+on paired (scene, motion, language) data. HUMANISE [1] introduces the setup on AMASS-aligned
+ScanNet. Move-as-You-Say [22] factors the problem through trained affordance prediction. TRU-
+MANS [2] captures 15 hours of motion across 100 scenes and trains an autoregressive diffusion
+model conditioned on local scene occupancy. LINGO [3] extends TRUMANS to free-form text using
+an autonomous scheduler that segments motion into locomotion, reach, and interaction stages. The
+LINGO scheduler serves as a learned analogue of the structured per-keyframe output that ENACT
+obtains from the VLM. TeSMo [4] pre-trains a goal-reaching text-to-motion model and fine-tunes
+a scene-aware variant. SceneMI [5] performs sparse-keyframe in-betweening on voxelized scene
+occupancy. MOGRAS [23] adds an HSI dataset and model focused on grasping. HOSIG [24]
+and InfBaGel [25] extend scene-aware synthesis to human-object-scene interaction, in which the
+human picks up and moves an object through voxelized scene occupancy. All of the methods above
+consume a pre-scanned 3D scene and depend on hours of paired training data. SceneMI, HOSIG, and
+InfBaGel additionally require explicit keyframes, objects, or trajectories as input, and HOSIG and
+InfBaGel target dynamic object manipulation; ENACT instead addresses static-contact interaction
+and is training-free from a single RGB image.
+Zero-shot human-scene interaction. Recent methods remove the training requirement, but retain the
+3D scan. GenZI [6] uses VLM-based inpainting to insert 2D humans into rendered scene views and
+lifts the inpainted humans to 3D SMPL-X, but produces only static poses. ZeroHSI [7] animates a
+pre-built Gaussian-splat scene through video diffusion. InterDreamer [26], HOI-PAGE [27], and Inter-
+actAnything [28] synthesize text-to-HOI on isolated objects without scene context. InteracTalker [29]
+couples HOI synthesis with co-speech gesture from text. ENACT shares the orchestration spirit of
+these methods. To the best of our knowledge, ENACT is the first method that takes a single RGB
+image of an unconstrained real scene as the only geometric input and emits a full motion sequence.
+Single-image human-scene perception. A complementary line recovers humans inside scenes from
+a single image, but does not produce motion. PhySIC [8] reconstructs a metric SMPL-X mesh, a
+dense surface, and a per-vertex contact map from one frame. SHARE [30] aligns SMPL meshes
+to a monocular point map. POSA [31] predicts per-vertex contact features on SMPL-X for static
+placement. InHabit [9] populates known 3D scenes with context-appropriate humans through a render-
+generate-lift loop, and builds a static-pose dataset. ENACT extends this single-image paradigm to
+motion synthesis, with no known 3D scene and a free-form text instruction.
+Foundation-model orchestration for embodied tasks. Orchestrating frozen foundation models
+around a structured language interface is established in robotics. Code-as-Policies [32] has an LLM
+emit executable Python over perception and control APIs. VoxPoser [33] composes 3D value maps
+3
+
+
+Stage 4: Trajectory Planning
+Stage 3: Contact-Driven Optimization
+VLM
+Lift Mask
+Target 3D Object Masks
+Text prompt: "A person walks forward and 
+bends down to pick the pillow. Straightens 
+up, turns around and walks forward and 
+grabs the handle of the door.”
+3D Point Map
+MoGE
+Contact Fitting
+Trajectory Planner
+Kimodo
+Trajectory Constraints
+Full Body Pose 
+Constraints
+3D Scene Affordance 
+Maps
+Generated Human-Object 
+interacting Images
+FLUXKontext
+3D Object 
+Affordance Maps
+[
+  {
+    "keyframe_id": 1,
+    "description": "Person bends down...",
+    "verb": "bends",
+    "body_part": "L_Hand",
+    "target_object": "colorful pillow",
+    "orientation_angle": 270.0,
+    "flux_prompt": "Insert exactly one realistic full-body
+adult person bending forward to touch a colorful pillow on
+a blue chair, positioned near the glass door entrance, fully
+visible head-to-toe.",
+    "feet_on_ground": true
+  },
+ 
+  {
+    "keyframe_id": 2,
+    "description": "Person grabs ..",
+    "verb": "grab",
+    "body_part": "R_Hand",
+    "target_object": "wooden door",
+    "orientation_angle":180,
+    "flux_prompt": "Insert exactly one realistic full-body 
+adult person standing and grabbing the handle of a
+wooden door, positioned at the far end of the courtyard,
+fully visible head-to-toe.",
+    "feet_on_ground": true
+  }
+]
+GSAM
+SAM3D
+Target 2D Object Masks
+3D Objects
+InteractVLM
+Snap to Scene
+Local Pose
+Extractor
+Generated Motion
+Stage 1: VLM Action Parsing
+Stage 2: Monocular 3D Extraction
+Stage 5: Motion Generation
+Figure 2: ENACT pipeline. A VLM [10] parses the input image and prompt into one keyframe per sentence
+(Eq. 1). Three image-only models recover the scene representation: MoGe [11], with metric scale from
+MoGe-2 [12], produces a metric scene point cloud, Grounded-SAM [13–15] produces per-object 2D masks,
+and SAM 3D [16] reconstructs complete object meshes. FLUX-Kontext [17] edits a person into the image.
+GVHMR [18] returns an SMPL-X pose initialization, and InteractVLM [19] emits the object affordance map.
+The matching human contact mask is supplied by the VLM, via the body-part field of the keyframe. Affordance
+snapping transfers the SAM 3D affordance onto the measured MoGe surface, and contact-fit optimizes an
+SMPL-X body under a DPoser-X [20] prior. Kimodo [21] infills the motion in phases: walking conditioned on
+the planner’s trajectory, interaction conditioned on the optimized end pose, and (between consecutive keyframes)
+transitions conditioned on the two adjacent poses.
+from LLM-generated code. ReKep [34] solves sparse VLM-authored keypoint constraints with a
+downstream optimizer, and is methodologically the closest precedent to ENACT’s per-keyframe
+output. To the best of our knowledge, this paradigm has not been transferred to full-body HSI motion
+synthesis from in-the-wild images.
+Constraint-conditioned motion diffusion. ENACT treats keyframes and trajectories as inference-
+time constraints on a frozen motion diffusion prior, building on MDM [35], GMD [36], OmniCon-
+trol [37], CondMDI [38], and PriorMDM [39]. Kimodo [21] unifies full-body keyframes, end-effector
+positions, 2D paths, and foot contacts in one constraint vocabulary. ENACT consumes Kimodo as a
+frozen module, and modifies none of the diffusion models above.
+3
+Method
+Overview and notation. ENACT takes an image I ∈RH×W ×3 and a prompt t = s1 . . . sK (K
+sentences), and returns an SMPL-X motion sequence M = (θt, ψt, τt)T
+t=1 in a metric world frame
+with floor at y = 0 and +y up. SMPL-X parameters are (β, θ, ψ, τ) for shape, global orientation,
+body pose, and translation. The fitted floor plane is n⊤p + d = 0. Five stages run in pipeline order
+(Fig. 2): action parsing, scene understanding, contact-driven pose optimization, trajectory planning,
+and phased motion generation. All learned components are frozen pre-trained models. The VLM is
+Qwen3-VL-8B-Instruct [10].
+VLM action parsing. A single Qwen3-VL-8B-Instruct call consumes (I, t) and emits exactly K
+keyframes:
+ki =
+ verbi, bodyi, targeti, θi
+yaw, pi
+flux, bi
+feet
+
+,
+(1)
+where θi
+yaw is mapped from a six-bin facing label (forward, forward-left, forward-right, left, right,
+backward) via a fixed lookup, pi
+flux is a FLUX-Kontext edit prompt, and bi
+feet ∈{0, 1} gates the
+foot-grounding losses. The VLM authors only interaction keyframes, not locomotion keyframes;
+4
+
+
+locomotion is delegated to the trajectory planner, which avoids hallucinated waypoints and grounds
+collision-free planning in measured geometry.
+Scene understanding. Dense depth and metric scale. MoGe v1 [11] produces a per-pixel point map
+P, camera intrinsics K, and an edge-validity mask Medge, with geometry accurate up to an unknown
+global scale. Surface normals are estimated from the point cloud. MoGe-2 [12], run on the same
+image at the same resolution, emits a metric-scale point map. The two clouds are pixel-aligned, so
+ENACT recovers the scale factor as the robust median ratio s = median(zv2/zv1), where zv1 and
+zv2 are the per-pixel depth values of MoGe v1 and MoGe-2. The MoGe v1 cloud is then multiplied
+by s to put all subsequent geometry in meters. The MoGe v1 cloud (rescaled by s) is the pipeline’s
+geometric backbone, since SAM 3D’s object reconstruction is anchored to the v1 frame; MoGe-2
+contributes only the scalar s.
+Object and floor grounding. Grounded-SAM [13–15] runs once per target and once with the prompt
+“floor”. Each 2D mask is intersected with Medge and lifted through P, yielding per-object clouds
+P obj
+moge and a floor cloud P floor
+moge.
+Complete object geometry. The lifted object cloud is visible-front only, so ENACT obtains complete
+geometry from SAM 3D [16]. SAM 3D’s output is metric-scale ambiguous; ENACT aligns the
+SAM 3D mesh to the MoGe scene by rendering through MoGe’s intrinsics and matching the visible
+silhouette against P obj
+moge, fitting a height-ratio scale and a centroid translation. The aligned mesh is
+consumed by InteractVLM and by affordance snapping.
+Floor plane and walkable region. RANSAC fits a plane (n, d) to P floor
+moge. The walkable region W is
+extracted by treating scene points 0.1–0.6 m above the fitted plane as obstacles, voxelizing the floor
+(voxel size rbuf/16), and pruning any cell within the obstacle buffer radius rbuf = 0.4 m of an obstacle.
+The height band excludes ceilings and door tops while still treating low furniture as obstacles. W is
+shared by the foot-walkable loss and the trajectory planner. The rbuf pruning acts as a whole-body
+clearance margin: the planner routes only through cells that leave room for the full body, not just for
+the root point.
+Scene-to-world alignment. Kimodo expects floor at y = 0, +y up, walk direction +z. ENACT applies
+a rigid transform Ts→w: gravity-align so that n →+ˆy, translate so that the floor passes through the
+origin, and yaw-rotate so that camera-forward projects onto +z. Ts→w is applied to the scene cloud,
+the walkable region, the per-object points, and the floor plane before contact fitting. Floor penetration
+(Eq. 6, Appendix A.2) is then a signed distance against y = 0.
+Synthetic interaction image (FLUX-Kontext). FLUX.1-Kontext-dev [17] edits I with pi
+flux, inserting
+a full-body person performing the interaction without altering the scene (an invariant enforced by the
+prompt template). The edited image ˜Ii feeds both InteractVLM and GVHMR.
+Affordance and contact maps. InteractVLM [19] consumes ˜Ii and the canonical SAM 3D mesh,
+and emits an object affordance score ao ∈[0, 1]|Vsam3d|. The matching human-side contact mask is
+supplied by the VLM via the bodyi field of the keyframe, which selects a static SMPL-X body-
+segment template. We adopt the static template rather than InteractVLM’s per-vertex human-contact
+score ah, because ah is conditioned on the FLUX-edited image and varies across runs.
+Affordance snapping. The affordance ao lives on the hallucinated SAM 3D mesh, but contact fitting
+must operate on the measured MoGe object cloud, which is incomplete but real and metric. ENACT
+bridges the two with a nearest-neighbor transfer:
+˜ao(p) = ao
+ arg min
+v∈Vsam3d ∥p −v∥
+
+,
+p ∈P obj
+moge.
+(2)
+Affordance reasoning thus happens on the hallucinated mesh, while the optimizer pulls the body only
+toward the surface that the camera actually saw. Using SAM 3D vertices as the contact target directly
+(an ablation in Sec. 4) loses MoGe’s geometric fidelity, and the resulting alignment errors manifest as
+scene penetration.
+Local pose initialization (GVHMR). GVHMR [18] runs on ˜Ii and emits an initial body pose and a
+global orientation. ENACT replaces GVHMR’s global yaw with the keyframe’s scene-aligned θi
+yaw
+and keeps GVHMR’s pitch and roll, preserving image-recovered body lean while the keyframe sets
+the facing direction. The root is placed along the camera-to-object direction with a small margin and
+dropped onto the floor plane, avoiding deep penetrations at iteration zero.
+Constrained pose optimization. ENACT optimizes (θ, ψ, τ) via Adam (lr = 10−3) for up to 1000
+iterations, stopping early when the total-loss change drops below 10−6; β is fixed to the mean shape.
+5
+
+
+Table 1: Quantitative evaluation on AnyInteraction [7] (n=13). ENACT achieves the lowest Penemean,
+Penemax, and FS from a single RGB image. Higher Pene%scene partly reflects distance-function asymmetry
+(see Appendix F.1 for GT-mesh evaluation). ENACT (approx.) uses the point-cloud approximation; ENACT
+(exact, SAM 3D) follows the ZeroHSI protocol against the scene-aligned SAM 3D target mesh only, rather than
+the whole scene. Bold: best under the exact protocol.
+Method
+Input
+Pene%scene ↓
+Penemean ↓
+Penemax ↓
+FS ↓
+TRUMANS [2]
+3D scene + goal + label
+0.046
+0.240
+1.892
+0.196
+LINGO [3]
+3D scene + goal + text
+0.058
+0.421
+2.056
+0.106
+ZeroHSI [7]
+3D Gaussian + state + text
+0.019
+0.147
+1.330
+0.158
+ENACT (approx.)
+2D image + text
+1.880
+0.030
+0.085
+0.058
+ENACT (exact, SAM 3D)
+2D image + text
+0.129
+0.070
+0.441
+0.058
+The total loss is L = P
+k λkLk, and combines eight terms: a bidirectional Chamfer contact loss
+between the snapped contact points {p : ˜ao(p) ≥τa}, with contact threshold τa=0.5, and the human
+contact vertices Vh (λ=1.0); object and scene penetration losses (0.8 and 1.0, signed by SAM 3D
+and PCA normals respectively); a floor penetration loss (1.0); two foot terms gated by bi
+feet=1 for
+foot grounding (1.0) and foot-walkable pull (0.5); a pitch/roll tilt regularizer to GVHMR (2.0);
+and the DPoser-X prior [20] (0.1). Per-term equations are in Appendix A. The optimizer returns
+(θ∗
+i , ψ∗
+i , τ ∗
+i ), used downstream as the interaction-frame full-body constraint. This stage also absorbs
+inconsistencies between the upstream modules. Predicted contacts are first snapped to the measured
+MoGe cloud (Eq. 2), and the body is then fitted to them under the DPoser-X prior, so errors in the
+GVHMR pose, the FLUX-Kontext image it was estimated from, and the InteractVLM contacts are
+corrected against the observed geometry rather than used directly. Segmentation only selects which
+object the contacts belong to, and small mask errors are tolerated because contacts are pulled onto the
+measured cloud. A per-module stress test is reported in Appendix G.1.
+Obstacle-aware trajectory planning. Per interaction keyframe, the planner returns a 2D walk path
+on the floor plane that ends at the contact-fitted root XZ (τ ∗
+i )xz. The start point is the camera-projected
+ground point for the first keyframe and the previous keyframe’s root XZ for subsequent keyframes.
+W is rasterized at 5 cm, and A* on the rasterized grid returns a polyline; if the start lands outside W,
+the planner walks straight until the path enters W. A Catmull-Rom spline (tension 0.5) smooths the
+polyline and is sampled at 30 fps. The default walk speed is 0.5 m/s, capped so that no single Kimodo
+conditioning prompt spans ≥10 s of motion (each walk is therefore at most 9 s). The interaction
+phase is allocated 60 frames (2 s at 30 fps). The planner outputs a 2D root trajectory for the walk and
+a single full-body keyframe at the contact frame.
+Phased motion generation. Motion infilling is delegated to Kimodo [21], a diffusion-based motion-
+infill model that takes a text prompt and sparse spatiotemporal constraints and emits dense SMPL-X
+motion. Conditioning Kimodo on both the trajectory and the contact pose simultaneously biases
+early walk frames toward the target configuration (Fig. 4); ENACT therefore issues one Kimodo
+call per phase. Text prompts come from the user’s input (not from the VLM): each sentence is split
+on “ and ” into per-phase chunks, mapped to walk and interaction for the first sentence and to
+transition, walk, and interaction for subsequent ones, with each chunk prefixed by “A person”. The
+three phase types are: Walk: the smoothed 2D root waypoints from the trajectory planner plus the
+walk chunk. Interaction: two pinned full-body keyframes (last Walk frame and the contact-fitted
+pose (θ∗
+i , ψ∗
+i , τ ∗
+i )) plus the interaction chunk. Transition (when K>1): two pinned poses (prior
+interaction’s final frame and next Walk’s frame 0) plus the transition chunk; Kimodo generates the
+stand-up, turn-around, or re-approach motion. Each phase is normalized into Kimodo’s canonical
+frame (origin, feet on floor, +z) and inverse-transformed back. Kimodo runs D=100 diffusion steps
+per call. The result is a single SMPL-X motion sequence M ready for evaluation in §4.
+4
+Experiments
+Datasets and prompts. Quantitative evaluation is on the AnyInteraction benchmark [7]. ENACT
+targets static scenes, so sequences with moving target objects are excluded. The remaining subset
+contains 10 scenes and 13 sequences spanning the categories bar, bedroom ×3, bicycle, cafe,
+greenhouse, gym, living_room ×2, playground, store, and truck. Each prompt sentence becomes one
+6
+
+
+Table 2: Ablation (n=4, 2 indoor + 2 outdoor). Affordance snapping has the largest single effect on penetration;
+GVHMR and DPoser-X dominate FS and motion realism. Penetration uses the point-cloud approximation of
+Sec. 4 for all variants.
+Method
+Pene%scene ↓
+Penemean ↓
+Penemax ↓
+FS ↓
+w/o GVHMR initializer
+2.389
+0.022
+0.083
+0.082
+w/o DPoser-X prior
+1.721
+0.020
+0.087
+0.092
+w/o affordance snapping
+3.901
+0.034
+0.093
+0.081
+Full
+1.861
+0.017
+0.075
+0.051
+Ours w/o Affordance Snap 
+Ours w/o DPoserX Prior 
+Ours w/o Local Pose Extractor 
+Ours 
+Figure 3: Qualitative ablation. Without affordance snapping, the body is pulled toward the SAM 3D mesh
+instead of the measured surface, increasing penetration. Removing GVHMR or DPoser-X reduces motion
+realism.
+"A person walks forward and bends down to grab the handle 
+of the cupboard." 
+“A person walks forward and turns around, sits on the 
+windowsill." 
+Figure 4: Single-stage Kimodo corrupts the walk, motivating the per-phase split (Phased motion generation,
+Sec. 3). Joint conditioning on trajectory and target pose causes premature body adaptation during walking.
+keyframe of Eq. 1. Generalization is shown qualitatively on TRUMANS scenes [2] and on in-the-wild
+phone images.
+Baselines. ENACT is compared against three scene-aware HSI methods. TRUMANS [2] is supervised
+and consumes a 3D scene mesh, a goal location, and an action label. LINGO [3] is supervised and
+consumes a 3D scene, a goal position, and a text prompt. ZeroHSI [7] is training-free and consumes
+a 3D Gaussian scene, an initial human state, and a text prompt. ENACT alone consumes a single
+RGB image and free-form text. Baseline numbers in Table 1 are taken from the ZeroHSI paper [7],
+which evaluates all three under a shared protocol on AnyInteraction, mapping each text prompt to
+the baseline’s expected interface (goal locations for TRUMANS, goal positions for LINGO, and
+initial states plus text for ZeroHSI). The ZeroHSI protocol scores penetration as a signed-distance
+query against the ground-truth scene SDF, available because AnyInteraction ships with ground-truth
+geometry; ENACT, by construction, has no access to that geometry and scores penetration against its
+own MoGe cloud via the KD-tree query defined below. The two distance functions are not directly
+comparable on Pene%scene, and we discuss the resulting asymmetry in the quantitative comparison.
+Metrics. We report four physical-plausibility metrics on interaction frames only (walk frames are
+excluded for every method to match the ZeroHSI protocol, which evaluates only the interaction
+phase; on the walk frames, ENACT’s full SMPL-X body is collision-free in 98.23% of frames
+with FS=0.046 across all 13 scenes). A body vertex is counted as penetrating when its KD-tree
+nearest scene point is within 5 cm and the vertex-to-surface direction dotted with the local PCA
+normal (K=30, oriented away from the scene centroid) falls below −0.1. Pene%scene ↓(%) is
+the percentage of penetrating body vertices; Penemean ↓and Penemax ↓(m) are the mean and
+maximum penetration depth. This point-cloud test is an approximation and does not exactly follow
+the ZeroHSI protocol used for the baselines, which computes Pene%scene from signed distances and,
+following DIMOS [40], defines Penemean and Penemax as the mean and maximum over frames
+of the per-frame sum of signed-distance penetration over body vertices; this protocol requires a
+watertight surface. To apply it exactly, we additionally evaluate against the scene-aligned SAM 3D
+mesh of the target object, which is watertight. Unlike ZeroHSI, which evaluates against the whole
+7
+
+
+Input
+Reconstructed 3D Scene
+Key frame Constraints 
+& Trajectory 
+Generated Motion
+"A person walks forward and turns around, sits down on the bench.”
+"A person walks forward and turns around, sits on the windowsill.”
+"A person walks forward and picks out snacks on the shelf"
+Figure 5: Qualitative results on AnyInteraction [7]. ENACT produces contact-consistent interactions with
+smooth locomotion and accurate object contact from a single RGB image.
+Input
+Reconstructed 3D Scene
+Key frame Constraints 
+& Trajectory 
+Generated Motion
+"A person walks forward and turn off the stove using right hand.”
+"A person walks forward and grabs the handle of the door with one hand.”
+"A person walks forward and bends down to lift the box using both hands.”
+Figure 6: In-the-wild images. ENACT generalizes to uncurated phone images, producing contact-consistent
+motions despite noisy monocular reconstruction.
+scene, this exact evaluation covers only the target object, because ENACT has no watertight mesh of
+the whole scene. Foot sliding FS ↓(cm) follows NeMF [41]: contact gates at 8 cm (ankle) and 4 cm
+(toe), and FS is the XZ displacement during contact weighted by w = 2 −2h/hthr.
+Implementation. All experiments run on a single NVIDIA RTX 4090. Foundation-model checkpoints
+load sequentially with offloading to fit 24 GB of VRAM. Per-stage runtime is reported in Appendix B.
+Quantitative comparison. Table 1 reports the four metrics on the 13-sequence subset, against the
+three baselines listed above. ENACT achieves the lowest FS despite operating on the smallest
+input. Under the exact protocol, ENACT achieves the lowest Penemean and Penemax, while its
+Pene%scene remains higher than that of every baseline. Under the point-cloud approximation, EN-
+ACT’s Penemean and Penemax are lower still, though not directly comparable, and its Pene%scene
+is considerably higher: the KD-tree query is a coarser approximation that counts every body vertex
+within 5 cm of any point-cloud edge as penetrating, whereas the SDF query returns clean signed
+distances on a watertight surface. Per baseline: LINGO is competitive with ENACT on FS but
+produces the deepest penetrations of all methods; ZeroHSI is the strongest baseline on penetration.
+8
+
+
+Input
+Reconstructed 3D Scene
+Key frame Constraints 
+& Trajectory 
+Generated Motion
+"A person walks forward and bends down to pick the pillow. Turns around and walks forward and grabs the handle of the 
+door.”
+"A person walks forward and turns around, sits down on the chair. Stands up and walks forward and turns around and sits 
+down on the sofa.”
+"A person walks forward and reaches his hand to turn off the stove. Turns around and walks 
+forward and opens the fridge using one hand. Turns around and walks forward and reaches 
+his hand to turn off the water tap. Turns around and walks forward and bend down and 
+reaches his hand to turn on the oven.”
+Figure 7: Multi-step interactions. ENACT executes a multi-sentence prompt as one continuous motion: each
+sentence becomes a keyframe, the planner connects successive keyframes on the walkable region, and Kimodo
+bridges interaction segments with a Transition phase (Phased motion generation, Sec. 3).
+Ablation. Table 2 ablates the three components of the contact-driven optimizer (Sec. 3) on a 4-
+scene AnyInteraction subset (2 indoor, 2 outdoor), and Fig. 3 shows representative failures. We
+disable one component at a time: affordance snapping (replaced by raw SAM 3D vertices), the
+DPoser-X prior, and the GVHMR initializer (contact-fit then starts from the SMPL-X A-pose).
+Affordance snapping has the largest single effect on penetration: removing affordance snapping raises
+Pene%scene (1.86 →3.90) and increases every depth metric. Removing DPoser-X raises Penemean
+only slightly but raises FS from 0.051 to 0.092, because Phase 2 propagates unnatural contact poses.
+Removing the GVHMR initializer also raises Penemean only slightly, but unconstrained pitch and
+roll produce poses without the natural body lean, and Phase 2 amplifies the artifact into FS=0.082.
+Affordance snapping is therefore the dominant driver of penetration reduction; the GVHMR initializer
+and the DPoser-X prior together drive most of the foot-sliding improvement.
+Single-stage motion ablation. Fig. 4 ablates the per-phase motion split (Sec. 3) by conditioning
+a single Kimodo call on the walk trajectory and the contact pose simultaneously. The single-stage
+output exhibits two systematic artifacts: bent-over walking (left), and premature turning before arrival
+(right). Per-phase conditioning is therefore necessary to keep the walk segment free of target-pose
+contamination.
+Qualitative results. Fig. 5 shows ENACT outputs on AnyInteraction (input image; MoGe cloud with
+planned trajectory and contact-fitted end pose; final SMPL-X motion at uniform intervals). The body
+avoids furniture along the walk and lands the correct body part on the target object at the contact
+frame; side-by-side baseline comparisons are shown in Fig. 10. Fig. 6 and Appendix Fig. 9 show
+generalization to in-the-wild phone images and to three TRUMANS scenes [2], without per-scene
+tuning. Multi-step prompts (Fig. 7) are handled without modification: each sentence is split on
+sentence boundaries and on “and” to produce per-phase prompts (Sec. 3). Performance degrades on
+state-dependent transitions, since the transition prompt does not represent the inter-keyframe state
+explicitly. Empirical failure modes (VLM JSON, Grounded-SAM masks, MoGe-2 scale, SAM 3D
+reconstruction, Kimodo prompt sensitivity) are documented in Appendix C; structural limitations are
+discussed in Sec. 5.
+5
+Conclusion
+ENACT recasts scene-aware HSI motion synthesis from a training problem into an orchestration
+problem. Every needed capability already exists as a frozen foundation model. The missing piece
+was a shared interface. A sparse VLM-authored keyframe (Eq. 1) is that interface. The keyframe is
+9
+
+
+coarse enough for a VLM to author from one image, structured enough that each specialist receives
+the format that the specialist expects, and dense enough for a constraint-conditioned diffusion model
+to infill the frames between keyframes. With no HSI-specific training and no pre-scanned 3D scene,
+ENACT matches or beats baselines that consume full 3D geometry (Sec. 4), and generalizes to
+TRUMANS scenes and to in-the-wild phone images. The contribution is the principle, not the system:
+HSI motion at the scale of casual imagery is now a function call, not a multi-month capture campaign.
+Limitations. ENACT inherits the failure surface of every model that ENACT orchestrates. FLUX-
+Kontext fails on cluttered scenes, Grounded-SAM mis-segments thin objects, MoGe degrades on
+small subjects, and SAM 3D reconstructs specular surfaces poorly (Appendix C). ENACT cannot
+repair an upstream error without swapping the responsible component, although ENACT inherits
+any improvement to that component automatically. Structurally, ENACT assumes static geometry:
+ENACT cannot model object dynamics, e.g., carrying, pushing, or opening drawers, and ENACT
+cannot model multi-person interaction. Multi-step support extends across keyframes only when each
+target object is static between contacts. ENACT is also slow: a scene takes roughly 29 minutes
+end to end, of which only about 11 minutes is computation, with the remainder spent loading
+models (Appendix B). In addition, ENACT cannot be evaluated exactly as ZeroHSI evaluates its
+baselines: ENACT never observes the ground-truth scene mesh, and its reconstructed point cloud is
+not watertight, so the exact ZeroHSI protocol can be applied only against the SAM 3D mesh of the
+target object rather than the full scene (Sec. 4).
+Broader impact. The direct positive impact is scaling embodied-AI training data. Billions of casual
+images of real environments already exist, and ENACT turns each casual image into a candidate (scene,
+motion, language) sample, with no 3D scanning. The direct negative impact is that ENACT lowers the
+cost of inserting plausible 3D humans into real-world images, which carries risk of non-consensual or
+misleading content. Mitigations include watermarking the synthesized motion exports, gated release
+of any future trained components, and reliance on the use-policy safeguards that already ship with the
+foundation models that ENACT orchestrates. ENACT releases no new pre-trained weights and no
+new image data; code will be released at https://sreeharirajan.github.io/projects/ENACT/.
+References
+[1] Zan Wang, Yixin Chen, Tengyu Liu, Yixin Zhu, Wei Liang, and Siyuan Huang. HUMAN-
+ISE: Language-conditioned human motion generation in 3D scenes. In Advances in Neural
+Information Processing Systems (NeurIPS), 2022.
+[2] Nan Jiang, Zhiyuan Zhang, Hongjie Li, Xiaoxuan Ma, Zan Wang, Yixin Chen, Tengyu Liu,
+Yixin Zhu, and Siyuan Huang. Scaling up dynamic human-scene interaction modeling. In
+IEEE/CVF Conference on Computer Vision and Pattern Recognition (CVPR), pages 1737–1747,
+2024.
+[3] Nan Jiang, Zimo He, Zi Wang, Hongjie Li, Yixin Chen, Siyuan Huang, and Yixin Zhu. Au-
+tonomous character-scene interaction synthesis from text instruction. In SIGGRAPH Asia
+Conference Papers, 2024.
+[4] Hongwei Yi, Justus Thies, Michael J. Black, Xue Bin Peng, and Davis Rempe. Generating
+human interaction motions in scenes with text control. In European Conference on Computer
+Vision (ECCV), 2024.
+[5] Inwoo Hwang, Bing Zhou, Young Min Kim, Jian Wang, and Chuan Guo. SceneMI: Motion
+in-betweening for modeling human-scene interactions. In IEEE/CVF International Conference
+on Computer Vision (ICCV), 2025. Highlight.
+[6] Lei Li and Angela Dai. GenZI: Zero-shot 3D human-scene interaction generation. In IEEE/CVF
+Conference on Computer Vision and Pattern Recognition (CVPR), pages 20465–20474, 2024.
+[7] Hongjie Li, Hong-Xing Yu, Jiaman Li, and Jiajun Wu. ZeroHSI: Zero-shot 4D human-scene
+interaction by video generation. In International Conference on 3D Vision (3DV), 2026.
+[8] Pradyumna Yalandur Muralidhar, Yuxuan Xue, Xianghui Xie, Margaret Kostyrko, and Gerard
+Pons-Moll. PhySIC: Physically plausible 3D human-scene interaction and contact from a single
+image. In SIGGRAPH Asia Conference Papers, 2025.
+10
+
+
+[9] Nikita Kister, Pradyumna Yalandur Muralidhar, István Sárándi, Jiayi Wang, Anna Khoreva,
+and Gerard Pons-Moll. InHabit: Leveraging image foundation models for scalable 3D human
+placement. arXiv preprint arXiv:2604.19673, 2026.
+[10] Qwen Team. Qwen3-VL technical report. arXiv preprint arXiv:2511.21631, 2025.
+[11] Ruicheng Wang, Sicheng Xu, Cassie Dai, Jianfeng Xiang, Yu Deng, Xin Tong, and Jiaolong
+Yang. MoGe: Unlocking accurate monocular geometry estimation for open-domain images
+with optimal training supervision. In IEEE/CVF Conference on Computer Vision and Pattern
+Recognition (CVPR), pages 5261–5271, 2025.
+[12] Ruicheng Wang, Sicheng Xu, Yue Dong, Yu Deng, Jianfeng Xiang, Zelong Lv, Guangzhong
+Sun, Xin Tong, and Jiaolong Yang. MoGe-2: Accurate monocular geometry with metric scale
+and sharp details. In Advances in Neural Information Processing Systems (NeurIPS), 2025.
+[13] Tianhe Ren, Shilong Liu, Ailing Zeng, Jing Lin, Kunchang Li, He Cao, Jiayu Chen, Xinyu
+Huang, Yukang Chen, Feng Yan, Zhaoyang Zeng, Hao Zhang, Feng Li, Jie Yang, Hongyang Li,
+Qing Jiang, and Lei Zhang. Grounded SAM: Assembling open-world models for diverse visual
+tasks. arXiv preprint arXiv:2401.14159, 2024.
+[14] Shilong Liu, Zhaoyang Zeng, Tianhe Ren, Feng Li, Hao Zhang, Jie Yang, Chunyuan Li, Jianwei
+Yang, Hang Su, Jun Zhu, and Lei Zhang. Grounding DINO: Marrying DINO with grounded
+pre-training for open-set object detection. In European Conference on Computer Vision (ECCV),
+2024.
+[15] Alexander Kirillov, Eric Mintun, Nikhila Ravi, Hanzi Mao, Chloe Rolland, Laura Gustafson,
+Tete Xiao, Spencer Whitehead, Alexander C. Berg, Wan-Yen Lo, Piotr Dollár, and Ross Girshick.
+Segment anything. In IEEE/CVF International Conference on Computer Vision (ICCV), 2023.
+[16] SAM 3D Team, Xingyu Chen, Fu-Jen Chu, Pierre Gleize, Kevin J. Liang, Alexander Sax, Hao
+Tang, Weiyao Wang, Michelle Guo, Thibaut Hardin, Xiang Li, Aohan Lin, Jiawei Liu, Ziqi
+Ma, Anushka Sagar, Bowen Song, Xiaodong Wang, Jianing Yang, Bowen Zhang, Piotr Dollár,
+Georgia Gkioxari, Matt Feiszli, and Jitendra Malik. SAM 3D: 3Dfy anything in images. arXiv
+preprint arXiv:2511.16624, 2025.
+[17] Black Forest Labs, Stephen Batifol, Andreas Blattmann, Frederic Boesel, Saksham Consul,
+Cyril Diagne, Tim Dockhorn, Jack English, Zion English, Patrick Esser, Sumith Kulal, Kyle
+Lacey, Yam Levi, Cheng Li, Dominik Lorenz, Jonas Müller, Dustin Podell, Robin Rombach,
+Harry Saini, Axel Sauer, and Luke Smith. FLUX.1 Kontext: Flow matching for in-context
+image generation and editing in latent space. arXiv preprint arXiv:2506.15742, 2025.
+[18] Zehong Shen, Huaijin Pi, Yan Xia, Zhi Cen, Sida Peng, Zechen Hu, Hujun Bao, Ruizhen Hu,
+and Xiaowei Zhou. World-grounded human motion recovery via gravity-view coordinates. In
+SIGGRAPH Asia Conference Papers, 2024.
+[19] Sai Kumar Dwivedi, Dimitrije Anti´c, Shashank Tripathi, Omid Taheri, Cordelia Schmid,
+Michael J. Black, and Dimitrios Tzionas. InteractVLM: 3D interaction reasoning from 2D
+foundational models. In IEEE/CVF Conference on Computer Vision and Pattern Recognition
+(CVPR), pages 22605–22615, 2025.
+[20] Junzhe Lu, Jing Lin, Hongkun Dou, Ailing Zeng, Yue Deng, Xian Liu, Zhongang Cai, Lei
+Yang, Yulun Zhang, Haoqian Wang, and Ziwei Liu. DPoser-X: Diffusion model as robust 3D
+whole-body human pose prior. In IEEE/CVF International Conference on Computer Vision
+(ICCV), 2025. Oral presentation.
+[21] Davis Rempe, Mathis Petrovich, Ye Yuan, Haotian Zhang, Xue Bin Peng, Yifeng Jiang, Tingwu
+Wang, Umar Iqbal, David Minor, Michael de Ruyter, Jiefeng Li, Chen Tessler, Edy Lim, Eugene
+Jeong, Sam Wu, Ehsan Hassani, Michael Huang, Jin-Bey Yu, Chaeyeon Chung, Lina Song,
+Olivier Dionne, Jan Kautz, Simon Yuen, and Sanja Fidler. Kimodo: Scaling controllable human
+motion generation. arXiv preprint arXiv:2603.15546, 2026.
+11
+
+
+[22] Zan Wang, Yixin Chen, Baoxiong Jia, Puhao Li, Jinlu Zhang, Jingze Zhang, Tengyu Liu, Yixin
+Zhu, Wei Liang, and Siyuan Huang. Move as you say, interact as you can: Language-guided
+human motion generation with scene affordance. In IEEE/CVF Conference on Computer Vision
+and Pattern Recognition (CVPR), 2024.
+[23] Kunal Bhosikar, Siddharth Katageri, Vivek Madhavaram, Kai Han, and Charu Sharma. MO-
+GRAS: Human motion with grasping in 3D scenes. arXiv preprint arXiv:2510.22199, 2025.
+[24] Wei Yao, Yunlian Sun, Hongwen Zhang, Yebin Liu, and Jinhui Tang. HOSIG: Full-body
+human-object-scene interaction generation with hierarchical scene perception. In Proceedings
+of the AAAI Conference on Artificial Intelligence, volume 40, pages 11901–11909, 2026.
+[25] Yude Zou, Junji Gong, Xing Gao, Zixuan Li, Tianxing Chen, and Guanjie Zheng. InfBaGel:
+Human-object-scene interaction generation with dynamic perception and iterative refinement.
+In International Conference on Learning Representations (ICLR), 2026.
+[26] Sirui Xu, Ziyin Wang, Yu-Xiong Wang, and Liang-Yan Gui. InterDreamer: Zero-shot text to
+3D dynamic human-object interaction. In Advances in Neural Information Processing Systems
+(NeurIPS), 2024.
+[27] Lei Li and Angela Dai. HOI-PAGE: Zero-shot human-object interaction generation with part
+affordance guidance. In International Conference on Machine Learning (ICML), 2026.
+[28] Jinlu Zhang, Yixin Chen, Zan Wang, Jie Yang, Yizhou Wang, and Siyuan Huang. InteractAny-
+thing: Zero-shot human object interaction synthesis via LLM feedback and object affordance
+parsing. In IEEE/CVF Conference on Computer Vision and Pattern Recognition (CVPR), pages
+7015–7025, 2025.
+[29] Sreehari Rajan, Kunal Bhosikar, and Charu Sharma. InteracTalker: Prompt-based human-object
+interaction with co-speech gesture generation. In IEEE/CVF Winter Conference on Applications
+of Computer Vision (WACV), pages 1438–1447, 2026.
+[30] Joshua Li, Brendan Chharawala, Chang Shu, Xue Bin Peng, and Pengcheng Xi. SHARE:
+Scene-human aligned reconstruction. In SIGGRAPH Asia Technical Communications, 2025.
+[31] Mohamed Hassan, Partha Ghosh, Joachim Tesch, Dimitrios Tzionas, and Michael J. Black.
+POSA: Populating 3D scenes by learning human-scene interaction. In IEEE/CVF Conference
+on Computer Vision and Pattern Recognition (CVPR), 2021.
+[32] Jacky Liang, Wenlong Huang, Fei Xia, Peng Xu, Karol Hausman, Brian Ichter, Pete Florence,
+and Andy Zeng. Code as policies: Language model programs for embodied control. In IEEE
+International Conference on Robotics and Automation (ICRA), 2023.
+[33] Wenlong Huang, Chen Wang, Ruohan Zhang, Yunzhu Li, Jiajun Wu, and Li Fei-Fei. VoxPoser:
+Composable 3D value maps for robotic manipulation with language models. In Conference on
+Robot Learning (CoRL), 2023.
+[34] Wenlong Huang, Chen Wang, Yunzhu Li, Ruohan Zhang, and Li Fei-Fei. ReKep: Spatio-
+temporal reasoning of relational keypoint constraints for robotic manipulation. In Conference
+on Robot Learning (CoRL), 2024.
+[35] Guy Tevet, Sigal Raab, Brian Gordon, Yonatan Shafir, Daniel Cohen-Or, and Amit H. Bermano.
+Human motion diffusion model. In International Conference on Learning Representations
+(ICLR), 2023.
+[36] Korrawe Karunratanakul, Konpat Preechakul, Supasorn Suwajanakorn, and Siyu Tang. Guided
+motion diffusion for controllable human motion synthesis. In IEEE/CVF International Confer-
+ence on Computer Vision (ICCV), 2023.
+[37] Yiming Xie, Varun Jampani, Lei Zhong, Deqing Sun, and Huaizu Jiang. OmniControl: Control
+any joint at any time for human motion generation. In International Conference on Learning
+Representations (ICLR), 2024.
+12
+
+
+[38] Setareh Cohan, Guy Tevet, Daniele Reda, Xue Bin Peng, and Michiel van de Panne. Flexible
+motion in-betweening with diffusion models. In ACM SIGGRAPH Conference Papers, 2024.
+[39] Yonatan Shafir, Guy Tevet, Roy Kapon, and Amit H. Bermano. Human motion diffusion as a
+generative prior. In International Conference on Learning Representations (ICLR), 2024.
+[40] Kaifeng Zhao, Yan Zhang, Shaofei Wang, Thabo Beeler, and Siyu Tang. Synthesizing diverse
+human motions in 3D indoor scenes. In IEEE/CVF International Conference on Computer
+Vision (ICCV), 2023.
+[41] Chengan He, Jun Saito, James Zachary, Holly Rushmeier, and Yi Zhou. NeMF: Neural
+motion fields for kinematic animation. In Advances in Neural Information Processing Systems
+(NeurIPS), 2022.
+13
+
+
+Appendix
+Table of Contents
+A
+Detailed Loss Derivations
+14
+A.1
+Bidirectional Chamfer contact. . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . .14
+A.2
+Object, scene, and floor penetration . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . 15
+A.3
+Foot grounding and walkable-region pull . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . 15
+A.4
+Tilt regularizer. . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . .15
+A.5
+DPoser-X score-based prior . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . 15
+B
+Runtime Analysis
+16
+C
+Empirical Pipeline Failure Modes
+16
+D
+VLM Input and Output
+17
+E
+More Qualitative Results
+18
+F
+Additional Evaluation
+18
+F.1
+Penetration against ground-truth scene geometry. . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . .18
+F.2
+User study . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . 20
+F.3
+Diversity analysis. . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . .20
+G
+Robustness and Variance
+21
+G.1
+Sensitivity to module failures and inconsistencies . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . 21
+G.2
+VLM parser consistency . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . 22
+G.3
+Robustness to image degradation . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . 22
+G.4
+End-to-end pipeline variance . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . 22
+A
+Detailed Loss Derivations
+This appendix expands the per-term losses summarized inline in Sec. 3. The eight terms and their
+weights are listed in Table 3 for reference; the per-term equations follow.
+Table 3: Loss terms used in the contact-driven pose optimizer. Weights match the reference implementation;
+“Active” indicates the gating condition.
+Symbol
+Term
+λ
+Active
+Lcont
+Bidirectional Chamfer contact
+1.0
+always
+Lobj-pen
+Object penetration (signed by object normals)
+0.8
+always
+Lscn-pen
+Scene penetration (full cloud, PCA normals)
+1.0
+always
+Lflr-pen
+Floor penetration (signed dist. to plane)
+1.0
+always
+Lft-grnd
+Foot grounding to floor plane
+1.0
+bi
+feet=1
+Lft-walk
+Foot pull to walkable region in XZ
+0.5
+bi
+feet=1 and W exists
+Ltilt
+Pitch/roll regularizer to GVHMR
+2.0
+always
+Lprior
+DPoser-X diffusion prior on ψ [20]
+0.1
+always (removed only in ablation)
+Notation follows the main paper: Vsmplx denotes the 10 475 SMPL-X mesh vertices, Vh the body-
+segment contact vertices selected by bodyi, P obj
+moge the lifted MoGe target-object cloud, and Pmoge the
+full scene cloud. The world frame has the floor at y = 0 with normal n (so the world-aligned plane
+reduces to n = +ˆy, d = 0); the form below is written for a general (n, d) because the optimizer
+stores the original RANSAC parameters.
+A.1
+Bidirectional Chamfer contact
+Let ˜ao be the snapped affordance map of Eq. 2 and let P cont
+o
+= {p ∈P obj
+moge : ˜ao(p) ≥τa} be the
+subset of object points whose snapped score exceeds the contact threshold τa=0.5. The bidirectional
+14
+
+
+Chamfer contact loss is
+Lcont =
+1
+|Vh|
+X
+v∈Vh
+min
+p∈P cont
+o
+∥v −p∥+
+1
+|P cont
+o
+|
+X
+p∈P cont
+o
+min
+v∈Vh∥v −p∥.
+(3)
+The first term pulls every contact-marked human vertex onto the target surface; the second pulls every
+contact-marked surface point toward the body. Both sums are needed: omitting the second leaves the
+body free to make contact at a single near point and ignore the rest of the affordance region.
+A.2
+Object, scene, and floor penetration
+Object penetration is measured on non-contact vertices N = Vsmplx \ Vh, signed by the per-point
+object normal no at the nearest target-cloud point pnn
+v :
+Lobj-pen = Ev∈N: sv<0
+
+∥v −pnn
+v ∥
+
+,
+sv = (v −pnn
+v )⊤no(pnn
+v ).
+(4)
+sv < 0 identifies vertices on the inside-the-object side of the surface; only those are penalized, so
+vertices outside the object contribute nothing.
+The scene penetration term has the same form but evaluates each non-contact vertex against the full
+scene cloud Pmoge with PCA-estimated normals npca over K=30 neighbors, oriented away from the
+scene centroid:
+Lscn-pen = Ev∈N: ˜sv<0
+
+∥v −˜pnn
+v ∥
+
+,
+˜sv = (v −˜pnn
+v )⊤npca(˜pnn
+v ).
+(5)
+Lobj-pen and Lscn-pen are active simultaneously: the body must avoid clipping through walls and
+neighboring furniture while reaching the target.
+Floor penetration uses the signed distance to the world-aligned plane, penalizing only vertices on the
+below-floor side:
+Lflr-pen = Ev: n⊤v+d<0
+
+−(n⊤v + d)
+
+.
+(6)
+This is exact for tilted floors, unlike a scalar floor_height comparison.
+A.3
+Foot grounding and walkable-region pull
+Both terms are gated by bi
+feet=1. With F the SMPL-X foot vertex mask:
+Lft-grnd = Ev∈F
+n⊤v + d
+,
+Lft-walk =
+1
+|F|
+X
+v∈F
+min
+w∈W ∥vxz −wxz∥.
+(7)
+Lft-grnd pulls feet onto the floor plane via a two-sided signed distance: both above-floor and below-
+floor feet are penalized, since both are unphysical for a grounded pose. Lft-walk pulls the XZ projection
+of each foot vertex toward the nearest walkable cell of W. The walkable term is what prevents feet
+from landing on top of furniture even when the body is upright and otherwise plausible.
+A.4
+Tilt regularizer
+The keyframe yaw is scene-aligned (Sec. 3), but pitch and roll should remain close to GVHMR’s
+image-consistent estimate. Let R(θ) be the global rotation matrix under the optimized θ and Rinit its
+GVHMR initialization. The residual R∆= R⊤
+initR(θ) should be a pure yaw rotation if pitch and roll
+are unchanged; deviations show up as off-diagonal entries that couple yaw with pitch and roll. The
+regularizer is
+Ltilt = R∆[1, 0]2 + R∆[1, 2]2 + R∆[0, 1]2 + R∆[2, 1]2,
+(8)
+i.e., the squared off-diagonals of the rows and columns indexed by the y axis. The regularizer
+decouples the yaw axis, which the contact and walkable losses are free to adjust, from the natural
+body lean, so the optimizer can re-orient the person without flattening the original posture.
+A.5
+DPoser-X score-based prior
+Lprior uses DPoser-X [20], a diffusion model trained as a prior over plausible whole-body SMPL-X
+poses. At each optimizer iteration a noise level t ∼U(tmin, tmax) is sampled, with tmin=0.08 and
+15
+
+
+tmax=0.12, the body pose ψ is corrupted with Gaussian noise of the corresponding variance, and the
+prior loss is the squared score norm
+Lprior =
+∇ψlog pt(ψ)
+2,
+(9)
+estimated by the trained DPoser-X score network. The gradient pulls ψ toward higher-density
+regions of the pose distribution. DPoser-X is used purely as a prior here, not for keypoint fitting; its
+contribution is isolated by the w/o DPoser-X prior ablation in Sec. 4.
+B
+Runtime Analysis
+Table 4 reports the per-stage wall-clock runtime of ENACT on a single NVIDIA RTX 4090 with
+model offloading and staged execution, measured on the n=4 AnyInteraction subset used for the
+ablation in Sec. 4. The full pipeline takes roughly 29 minutes per scene on consumer-grade hardware;
+the dominant stages are FLUX-Kontext, InteractVLM, Kimodo, and SAM 3D.
+Table 4: Per-stage wall-clock runtime on a single NVIDIA RTX 4090 with model offloading and staged
+execution. Median and maximum across the n=4 AnyInteraction subset (same set as the ablation in Sec. 4). All
+values in seconds.
+Stage
+Median (s)
+Max (s)
+VLM action parsing
+176.22
+182.16
+MoGe v1 + Grounded-SAM + lift mask
+75.59
+76.14
+Metric-scale estimation (MoGe-2)
+16.08
+16.25
+SAM 3D (per object)
+238.25
+241.01
+Floor + walkable region
+4.64
+13.78
+Scene-to-world alignment
+0.26
+1.79
+FLUX-Kontext (per keyframe)
+275.19
+286.01
+GVHMR (per keyframe)
+152.76
+155.17
+InteractVLM (per keyframe)
+435.16
+489.69
+Contact fitting (per keyframe)
+71.43
+91.88
+Trajectory planning (per keyframe)
+1.13
+2.29
+Kimodo walk + interaction (per keyframe)
+340.53
+572.22
+Total per scene
+1744.5
+2088.5
+Computation vs. model loading. The per-stage times in Table 4 are wall-clock and include model
+loading. On a single 24 GB RTX 4090 the orchestrated foundation models cannot reside in GPU
+memory simultaneously, so each stage loads its checkpoint and moves weights between CPU and GPU
+memory. The actual computation accounts for approximately 11 minutes per scene; the remainder of
+the end-to-end runtime is loading and memory-transfer overhead, which would shrink substantially
+on hardware that keeps all models resident.
+C
+Empirical Pipeline Failure Modes
+A foundation-model pipeline inherits the failure surface of every model it orchestrates. Six empirical
+patterns were observed during the 13-sequence AnyInteraction evaluation; the structural counterparts
+(static-scene assumption, no in-flight object manipulation) are discussed in Sec. 5.
+VLM parsing. The local Qwen3-VL-8B occasionally emits malformed JSON for unusually long
+or syntactically nested sentences. The parser falls back automatically to alternative API providers
+(Claude / GPT-4o) without manual intervention, so the end-to-end pipeline does not stall.
+Grounded-SAM. Mask quality on small or partially occluded objects (chair legs, drawer pulls, thin
+shelving) directly bounds the lifted MoGe object cloud, which in turn bounds the contact loss of
+Eq. 3: an incomplete object cloud has no surface for the body to make contact with, and the optimizer
+falls back to scene-cloud surrounding.
+MoGe-2 metric scale. The scale factor s = median(zv2/zv1) is robust but not always faithful: when
+the two clouds disagree systematically (very close-up framing, strong specularities, atypical camera
+16
+
+
+intrinsics), the median ratio shifts and the absolute scale of every downstream metric term shifts with
+it.
+SAM 3D reconstruction. Thin, transparent, or articulated objects (intricate chair backrests, glass
+surfaces, bicycles, multi-segment fixtures) reconstruct poorly. When the SAM 3D mesh poorly
+matches the visible MoGe surface, the rasterization-based alignment of Sec. 3 cannot recover a clean
+scale, and affordance snapping (Eq. 2) transfers scores to the wrong MoGe points.
+Kimodo prompt sensitivity. Interaction-phase motion can vary noticeably with the phrasing of the
+user’s per-sentence input si that conditions Kimodo (§3). Variance across seeds is non-trivial; this is
+the largest non-determinism in the pipeline beyond FLUX-Kontext sampling.
+Single-image input. Geometry that is not visible to the camera does not exist in the MoGe reconstruc-
+tion. If the target object is partially behind another object, the contact placement uses only the visible
+front surface, which can produce poses that visually satisfy contact but are physically unsupported on
+the occluded side.
+D
+VLM Input and Output
+D.1
+VLM Action Parsing Prompt
+The following prompt is used in Stage 1 to extract structured interaction keyframes from a natural
+language description and scene image. The prompt is sent to the VLM along with the input scene
+image. Variables in angle brackets (e.g., ‘<N>‘) are filled at runtime.
+System Prompt
+You are a motion planning expert for a human-object interaction system.
+**Task.** Given a scene image and a high-level description of what a person will do, generate exactly
+*N* keyframes , one per sentence in the input. Each keyframe describes the interaction pose of
+that sentence: the moment the person physically contacts the target object for that step. The walk
+trajectory between keyframes is handled by a separate path planner , the VLM does not describe
+walking keyframes. The person’s starting position is the camera viewpoint (bottom-center of the
+image).
+**Input.** The prompt includes *N* numbered sentences, each describing one interaction. The
+VLM must produce exactly *N* keyframes in matching order. A scene image is provided for spatial
+reasoning.
+**Per-Keyframe Fields.** For each sentence, the VLM identifies:
+1. **target_object** , the exact object name visible in the scene (e.g., "yellow cup", "black sofa").
+2. **body_part** , the human body part making contact (e.g., gluteus, back, thighs, L_Hand,
+R_Hand, feet, L_Leg, R_Leg).
+3. **verb** , the interaction verb (sit, lean, grab, reach, place, kneel, open, push, etc.).
+4. **description** , one sentence describing the body contact and object part touched, starting with
+the action (e.g., "Person sitting on the seat of the black sofa").
+5. **keyframe_id** , integer (1, 2, 3, ...) matching sentence order.
+6.**Facing Direction.** The VLM outputs exactly one of: ‘forward‘ (away from camera), ‘for-
+ward_left‘, ‘forward_right‘, ‘left‘, ‘right‘, or ‘backward‘ (toward camera). Rules: if sitting and facing
+the room, use "backward"; if interacting with a side object, use "left" or "right". The facing direction
+must match the interaction alignment.
+7.**Flux Prompt.** For each keyframe, the VLM generates a Flux.1-Kontext image-editing prompt
+to insert a realistic person into the scene at the interaction pose. Rules: start with "Insert exactly one
+17
+
+
+realistic full-body adult person"; describe the exact body pose at the moment of contact; describe
+precise placement using visible landmarks; never modify the scene; under 60 words.
+8.**Feet on Ground.** A boolean field indicating whether the person has both feet on the floor at
+the moment of interaction. ‘true‘ for standing interactions (grab, reach, bend, lean, push, open);
+‘false‘ when feet are off the ground or not load-bearing (sit, kneel, crouch, lie). This drives the
+foot-grounding loss in the contact fitting stage.
+**Output Format.** The VLM returns only a valid JSON array with exactly *N* objects, with no
+explanation, no markdown, and no extra keys.
+D.2
+Example Output (2 keyframes)
+[
+{
+"keyframe_id": 1,
+"verb": "grab",
+"body_part": "R_Hand",
+"target_object": "purple bag",
+"description": "Person grabbing the handle of the purple bag with right hand",
+"facing_direction": "forward",
+"feet_on_ground": true,
+"flux_prompt": "Insert exactly one realistic full-body adult person standing and reaching forward
+with right hand to grab the handle of the purple bag on the floor, fully visible head to toe, natural
+pose, do not modify the scene",
+},
+{
+"keyframe_id": 2,
+"verb": "grab",
+"body_part": "R_Hand",
+"target_object": "fridge",
+"description": "Person grabbing the handle of the fridge with right hand",
+"facing_direction": "forward_right",
+"feet_on_ground": true,
+"flux_prompt": "Insert exactly one realistic full-body adult person standing and reaching forward
+with right hand to grab the handle of the silver fridge, fully visible head to toe, natural standing pose,
+do not modify the scene",
+}
+]
+E
+More Qualitative Results
+Fig. 8 illustrates the floor recovery and trajectory planning stages on one AnyInteraction scene, from
+the input image to the final A* path on the walkable region.
+F
+Additional Evaluation
+F.1
+Penetration Against Ground-Truth Scene Geometry
+The main comparison (Table 1) scores ENACT’s penetration against its own MoGe reconstruction,
+since ENACT never observes the ground-truth scene. To follow the ZeroHSI protocol [7] more
+closely, we additionally re-measure ENACT’s penetration against the ground-truth AnyInteraction
+scene mesh. Because ENACT operates in the frame of its single-image reconstruction, the MoGe
+point map must first be aligned to the ground-truth mesh. This alignment is necessarily imperfect,
+and we report the residual alignment error alongside the penetration values.
+The alignment residual (0.087) is larger than both Penemean (0.0118) and Penemax (0.0325)
+measured against the ground-truth mesh. Residual misalignment can shift body vertices either inside
+18
+
+
+GSAM
+"floor"
+Lift Mask
+Extract Walkable Region
+Input Image
+2D Floor segmentation mask
+3D Floor segmentation mask
+3D Walkable region
+Full Body Pose Constraints
+(Goal Positions)
+A* Planner
+Trajectory
+Figure 8: Floor recovery and trajectory planning. Grounded-SAM segments the floor in the input image.
+Lifting the 2D mask through MoGe’s point map yields a 3D floor cloud. The walkable region is extracted
+by treating scene points 0.1–0.6 m above the fitted plane as obstacles and pruning any cell within 0.4 m of
+an obstacle. A* on the walkable region plans a collision-free path from the camera-projected start to the
+contact-fitted goal pose.
+Input
+Reconstructed 3D Scene
+Key frame Constraints 
+& Trajectory 
+Generated Motion
+"A person walks forward and bends down to grab the handle of the cupboard.”
+"A person walks forward and grabs the bag with one hand.”
+"A person walks forward and turns around and sit down on the bed.”
+Figure 9: TRUMANS scenes [2]. ENACT produces collision-aware interactions in unseen scenes from a single
+RGB image.
+Table 5: Penetration against ground-truth scene geometry on AnyInteraction [7] (n=13). Baseline numbers
+as in Table 1. ENACT has no access to the ground-truth scene and is aligned to it before evaluation; the alignment
+residual bounds the reliability of the GT-space values.
+Method
+Pene%scene ↓
+Penemean ↓
+Penemax ↓
+Align. residual
+TRUMANS [2]
+0.046
+0.240
+1.892
+–
+LINGO [3]
+0.058
+0.421
+2.056
+–
+ZeroHSI [7]
+0.019
+0.147
+1.330
+–
+ENACT (against MoGe)
+1.880
+0.030
+0.085
+–
+ENACT (against GT mesh)
+2.04
+0.0118
+0.0325
+0.087
+or outside the ground-truth surface, so it can bias the measured penetration in either direction; the
+GT-space values should therefore be read together with the residual. Under both evaluation protocols
+(and under the exact SAM 3D protocol of Table 1), ENACT obtains the lowest penetration depth
+among all methods, while its Pene%scene remains higher than that of the 3D-scene baselines.
+19
+
+
+TRUMANS
+LINGO
+ZeroHSI
+Ours 
+“The person is picking out snacks on the shelf.”
+Figure 10: Qualitative comparison on a shelf interaction scenario. The figure shows the final frame of a
+human interaction sequence where a person reaches toward a shelf to pick up a snack item. TRUMANS fails to
+model the intended interaction and generates a standing pose without meaningful contact with the shelf. LINGO
+captures the bending motion required for the interaction, but produces severe body penetration artifacts with the
+shelf. ZeroHSI generates a plausible reaching motion; however, the feet penetrate the ground plane, leading to
+physically implausible interaction. In contrast, ENACT generates a natural reaching posture while maintaining
+physically consistent human-scene interactions, avoiding both object and ground penetration artifacts.
+F.2
+User Study
+Physical-plausibility metrics do not measure whether the generated motion performs the instructed
+task. We therefore conducted a perceptual study on 10 sequences (single image + instruction inputs,
+including multi-step chains) with 30 valid participants from both technical and non-technical back-
+grounds. For each sequence, participants rated instruction-following, scene-interaction plausibility,
+and motion naturalness on a 1–5 scale, and answered whether the person makes contact with the
+target object.
+Table 6: User study (10 sequences, 30 participants).
+Criterion
+Mean score (1–5) ↑
+Rated 4 or 5 ↑
+Instruction-following
+4.43
+88%
+Scene-interaction plausibility
+4.39
+88%
+Motion naturalness
+3.96
+69%
+Contact with target object
+Yes: 98.8%
+No: 1.2%
+Participants judged that ENACT follows the instruction (4.43/5) and interacts with the scene plausibly
+(4.39/5), and in 98.8% of responses the person reached and touched the correct object. As no prior
+method addresses the single-image setting, the study is not comparative; absolute scores should be
+read as a measure of task fidelity rather than a ranking.
+F.3
+Diversity Analysis
+Metric. We measure diversity with the average pairwise distance (APD) of body poses in a root-
+relative frame: global orientation and root translation are removed, so APD reflects body articulation
+rather than placement in the scene. For each scene, APD is the mean per-joint Euclidean distance
+over the 22 SMPL-X body joints, averaged over all pairs of samples of that scene, and then averaged
+20
+
+
+across scenes. No Procrustes alignment is applied, since zeroing global orientation and translation
+already places all poses in a common canonical frame. For phase-level analysis, APD is averaged
+frame by frame over each phase.
+Interaction-pose diversity. We generate the same interaction 5 times per scene on all 13 scenes,
+varying only the FLUX-Kontext seed (65 generations). All upstream stages, including the A* path,
+are held fixed, so the measured variation comes solely from the interaction pose.
+Table 7: Interaction-pose diversity across FLUX-Kontext seeds (13 scenes × 5 seeds), measured on the
+initialized interaction pose.
+Valid generations
+Failures
+APD (mm)
+Mode collapse
+65/65
+0.0%
+96.9
+none
+Interaction vs. walking phase. On the repeated full-pipeline runs (5 runs on the 4 ablation scenes),
+we measure the interaction phase in the body frame (relative to the pelvis) and the walking phase in
+world coordinates.
+Table 8: Phase-level APD over repeated full-pipeline runs (4 scenes × 5 runs).
+Phase
+APD (mm)
+Interaction phase (pelvis-relative)
+57.8
+Walking trajectory (world)
+448.4
+Walking-phase diversity is scene-dependent: it is as low as 0.45 mm when there is a single natural
+approach to the target and reaches about 1000 mm when several approaches are valid. The interaction-
+phase spread after contact optimization (57.8 mm) is smaller than at initialization (96.9 mm), because
+all samples are fitted to the same contact constraints on the target object; this spread is close to the
+error level of 3D pose estimators, and indicates that the optimizer converges to consistent, physically
+valid contacts rather than to substantially different interaction poses. All runs completed without
+fallbacks.
+G
+Robustness and Variance
+G.1
+Sensitivity to Module Failures and Inconsistencies
+Because ENACT orchestrates several frozen models, errors in any stage could propagate downstream.
+We stress each module in isolation, one stage at a time, and measure the effect on the final output
+(Table 9). Detailed results for the VLM parser, image degradation, and repeated runs follow in
+Appendices G.2–G.4.
+Table 9: Per-module stress test. Each stage is perturbed in isolation; 85 runs in total.
+Module
+Perturbation
+Observation
+VLM parser
+5 meaning-preserving paraphrases
+per instruction (65 parses)
+Keyframe
+count
+100%,
+orientation
+98.5%,
+verb and body part >92%
+consistent (Appendix G.2).
+Monocular reconstruc-
+tion
+5 corruptions × 5 severities on 13
+scenes
+Shape error <1.7% even at the strongest
+corruption (Appendix G.3).
+Pose
+initialization
+(GVHMR)
+Gaussian joint noise up to ∼20◦per
+joint
+With DPoser-X, Penemean stays in
+0.021–0.024.
+Image
+generation
+(FLUX-Kontext)
+5 seeds per scene (65 generations)
+No failures and no mode collapse (Ap-
+pendix F.3).
+Full pipeline
+5 repeated runs on 4 scenes (20 runs)
+Low variance; baseline ranking preserved
+(Appendix G.4).
+All stages
+85 runs in total
+A-pose fallback triggered in 0% of runs.
+The robustness follows from the structure of the contact-driven optimizer (Sec. 3), which checks every
+upstream prediction against the observed MoGe geometry. Predicted contacts are first snapped to the
+21
+
+
+nearest measured points (Eq. 2), and the body is then fitted to those contacts under the DPoser-X prior.
+The GVHMR pose, the FLUX-Kontext image it was estimated from, and the InteractVLM contacts
+are thus corrected against the real geometry rather than used directly. Segmentation only determines
+which object the contacts belong to: small mask errors have limited effect because contacts are pulled
+onto the measured cloud, and SAM 3D’s shape prior still yields a plausible object when the mask is
+slightly off.
+G.2
+VLM Parser Consistency
+For each of the 13 scenes we write 5 paraphrases of the instruction (synonym substitution and
+rephrasing), giving 65 instructions. Consistency is measured as majority agreement: for each parsed
+field we take the most common value across the 5 paraphrases, count how many of the 5 match it,
+and average over scenes.
+Table 10: VLM parser consistency across 5 paraphrases per instruction (13 scenes, 65 parses).
+Parsed field
+Consistency (%) ↑
+Keyframe count
+100.0
+Orientation
+98.5
+Body part
+95.4
+Verb
+92.3
+Target object
+89.2
+The remaining disagreements are lexical rather than semantic: the verb or target object is occasionally
+named with an interchangeable word (a synonym for the same action, or another name for the same
+object). This does not change the intended interaction, and Grounded-SAM localizes the same object
+downstream in either case.
+G.3
+Robustness to Image Degradation
+We corrupt the input image with 5 degradation types (downscaling, JPEG compression, blur, low
+light, and motion blur), each at 5 severity levels, on all 13 scenes, and measure the change in the
+reconstructed metric point cloud used for grounding. The shape error stays below 1.7% even at
+the strongest corruption, so the geometry used for contact fitting and planning remains reliable on
+degraded inputs.
+G.4
+End-to-End Pipeline Variance
+We repeat the full pipeline 5 times on the 4-scene AnyInteraction subset used for the ablation (Sec. 4),
+for 20 runs in total.
+Table 11: Run-to-run variation (standard deviation over 5 runs on 4 scenes).
+Metric
+Std. across runs
+Penemean
+±0.0039
+Penemax
+±0.0104
+Pene%scene
+±0.79
+FS
+±0.018
+All 20 runs completed without triggering the fallback. The variation is small relative to the gaps
+between ENACT and the baselines in Table 1, and the ranking is unchanged across runs.
+22
