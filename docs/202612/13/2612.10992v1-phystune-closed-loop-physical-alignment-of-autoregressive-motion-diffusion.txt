@@ -1,0 +1,1515 @@
+PhysTune: Closed-Loop Physical Alignment of Autoregressive Motion Diffusion
+Dohun Lim
+Sungchan Kim∗
+Department of Computer Science and Artificial Intelligence, Jeonbuk National University
+https://dohunn.github.io/PhysTune-page/
+Pretrained Planner
+PhysTune
+Text-to-Motion
+“A person runs
+forward quickly.”
+“A person does a cartwheel.”
+Early Termination
+Human–Object Interaction
+Planned Object Pose
+Pretrained Planner
+PhysTune
+Hand–Object Contact
+Figure 1. PhysTune fine-tunes an autoregressive diffusion motion planner in a closed loop with PPO on an unbiased estimator of the diffusion
+likelihood ratio, improving physical alignment in long-term T2M and fine-grained HOI. (Top) unlike the pretrained planner, PhysTune lands
+successfully after a dynamic “Cartwheel”. (Bottom) PhysTune reduces the error between the generated and simulated object poses, enabling
+fine-grained contact with the object.
+Abstract
+Diffusion models generate expressive motion under diverse
+conditions and increasingly serve as planners for physics-
+based tracking controllers. When a plan exceeds the con-
+troller’s capabilities or violates environmental constraints,
+tracking errors can accumulate over long sequences and
+disrupt the precise contacts required for human–object in-
+teraction. We introduce PhysTune, a reinforcement learning
+method that fine-tunes a pretrained autoregressive motion
+diffusion model using feedback from closed-loop execution
+in a physics simulator. We treat each motion chunk passed
+to the controller as a single action and the intermediate
+denoising states as latent variables. Using importance sam-
+pling over the latent denoising trajectory, we derive an unbi-
+ased estimator of the action likelihood ratio for chunk-level
+proximal policy optimization (PPO). Moving PPO clipping
+from individual denoising steps to the motion chunk ties the
+policy update to the action whose execution the simulator
+*Corresponding author.
+evaluates. We decompose the variance of the estimator into
+contributions from individual diffusion transitions and use
+this analysis to reduce variance by fixing the final denois-
+ing transition to that of the pretrained model. On long-term
+text-driven motion generation and human–object interac-
+tion tasks, PhysTune improves physical alignment between
+planned and executed motion and achieves higher execu-
+tion success rate than existing methods. These gains hold
+across different motion planners and persist when PhysTune
+is combined with controller adaptation.
+1. Introduction
+Diffusion models have become a leading approach for syn-
+thesizing diverse and expressive motion in text-to-motion
+(T2M) [31, 40–42] and human–object interaction (HOI) gen-
+eration [11, 36, 44]. Recent work uses these models as mo-
+tion planners, with physics-based controllers executing their
+reference motions in simulation [13, 24, 32]. However, learn-
+ing a kinematic motion distribution alone does not guaran-
+1
+arXiv:2612.10992v1  [cs.CV]  7 Dec 2026
+
+
+tee that generated plans are compatible with the character
+dynamics, the environment contact constraints, and the ca-
+pabilities of a controller. As a result, generated motions can
+exhibit nonphysical artifacts such as foot skating and ground
+penetration [38], and even visually plausible plans may not
+be executed as intended [24]. This plan–execution mismatch
+can accumulate across chunks [13], while small spatial or
+temporal errors can disrupt contact and object manipula-
+tion in fine-grained HOI [37]. We aim to achieve physical
+alignment by reducing this mismatch so that the controller
+can execute motion plans as intended while preserving the
+planner’s ability to generate expressive motion.
+Existing approaches improve execution through physics-
+based projection, closed-loop planning, or controller adap-
+tation and inference-time guidance [13, 32, 38], without di-
+rectly updating the generator from execution feedback. Other
+approaches fine-tune the generator using a fixed predictor
+of tracking performance [27] or preferences and rewards
+derived from sequence-level execution outcomes [39, 45].
+The former depends on predictive accuracy as the generated
+motion distribution changes, while the latter provides lim-
+ited guidance for attributing execution failures to chunks and
+physical states. These limitations motivate learning directly
+from chunk-level execution feedback in a closed loop.
+For long-term motion generation and fine-grained HOI,
+we introduce PhysTune, which uses proximal policy opti-
+mization (PPO) [26] to fine-tune an autoregressive diffusion
+planner for physical alignment. In our closed loop, the plan-
+ner predicts the next motion chunk from previously executed
+motion and sends it as a single action to the environment
+formed by the tracking controller and physics simulator.
+In this setup, if the character falls during the third of four
+chunks, the first two can receive positive advantages and the
+third a negative one. Outcome-supervised GRPO [28] nor-
+malizes rewards across samples for the same prompt, while
+PhysMoDPO [45] ranks pairs of complete motions, so both
+provide sequence-level supervision. Comparing candidate
+chunks at each decision would require a separate physics
+simulation from the same state for each candidate. We use a
+frame-level critic to predict the expected return from each
+state and combine its predictions with execution rewards to
+estimate each chunk’s advantage from a single rollout.
+The marginal action likelihood of a diffusion planner is
+generally intractable. PPO-style methods such as DDPO [4]
+and DPPO [23] therefore clip the likelihood ratio of each
+denoising transition separately, so the advantage of a motion
+chunk is not guaranteed to be applied to all of its transitions
+together. In contrast, PhysTune applies the execution out-
+come of each chunk, such as a clean execution or a failed
+object contact, to all of the transitions that generated it. We
+obtain an unbiased estimate of the action likelihood ratio of
+a chunk by importance sampling over the latent denoising
+trajectory, and build a clipped surrogate objective on this
+estimate. The advantage and the clipping decision of each
+chunk thus act on its entire generation trajectory, guiding
+the planner toward physical alignment. Guided by a variance
+analysis, we keep the final denoising transition fixed to the
+pretrained model to reduce the estimator’s variance.
+We evaluate PhysTune on long-term T2M using Hu-
+manML3D [8] and on HOI using OMOMO [11]. With the
+critic, reward, and pretrained motion planner held fixed,
+PhysTune improves the success rate over DPPO [23] by
+32%p on T2M and 8%p on HOI. We also show that fixing
+the final denoising transition improves task performance.
+Combining PhysTune with methods that train or adapt the
+physics-based controller to the motion planner [13, 32] fur-
+ther improves performance, achieving state-of-the-art results
+on both tasks. These results demonstrate that generator align-
+ment is complementary to controller training and adaptation.
+Our contributions are as follows.
+• Closed-loop physical alignment. We propose PhysTune,
+which fine-tunes an autoregressive diffusion planner con-
+ditioned on the previously executed motion through on-
+policy learning, using frame-level value estimation and
+chunk-level policy optimization.
+• Chunk-level optimization and variance reduction. We
+derive an unbiased estimator of the chunk action likeli-
+hood ratio through importance sampling over latent trajec-
+tories and use it for joint clipping. We further introduce
+a variance-reduction design that fixes the final denoising
+transition to the pretrained model.
+• Validation on long-term T2M and HOI. We validate
+PhysTune on T2M with HumanML3D and on HOI with
+OMOMO, achieving state-of-the-art performance by com-
+plementing controller training and adaptation.
+2. Related Work
+Physical Alignment of Kinematic Motion Models. Physics
+simulation and motion tracking [15, 19] reduce kinematic
+motion artifacts such as penetration. PhysDiff [38] projects
+denoised samples into a physically plausible motion space us-
+ing a simulator, without updating the generative model. Other
+methods [2, 13, 24, 32] train or adapt a tracking controller
+to execute plans from a fixed kinematic model, yielding one-
+way alignment. PARC [35] iteratively retrains the generator
+on tracker-corrected motions, while InterMimic [37] distills
+teacher actions and refined reference motions into a student
+control policy and further improves it with RL. These meth-
+ods do not directly optimize the motion planner with policy
+gradients from execution rewards.
+RobotMDM [27] learns a critic that predicts tracking
+performance from a motion dataset, freezes it, and fine-
+tunes the planner to maximize the predicted value of gener-
+ated motions, without using simulation during fine-tuning.
+PhysMoDPO [45] constructs preferred–dispreferred pairs
+from the physics-based execution of generated motions
+2
+
+
+and applies Diffusion-DPO [34]. RLPF [39] applies critic-
+free GRPO [28] to a token-based large motion model with
+tracking success and text alignment as the rewards. In
+robotics, REFINE-DP [7] jointly optimizes a diffusion plan-
+ner that generates high-level commands and a low-level RL
+controller in simulation, applying per-denoising-transition
+DPPO [23] updates to the planner. We update an autoregres-
+sive diffusion planner for full-body motion using a chunk-
+level likelihood-ratio policy gradient and a frame-level critic
+within the same closed loop used at inference.
+RL for Diffusion/Flow Models and Policies. Reward-
+based fine-tuning of pretrained diffusion models formulates
+the denoising process as a Markov decision process (MDP).
+The marginal likelihood of the final action requires inte-
+grating over intermediate latent variables, whereas the con-
+ditional likelihood of each Gaussian denoising transition
+can be computed directly. DDPO [4] and DPOK [6] treat
+each denoising transition as an action, with DDPO using
+transition-specific likelihood ratios for importance weight-
+ing and PPO clipping when reusing a batch. ReinDiffuse [9]
+applies rule-based physical rewards to a motion diffusion
+model without a simulator. DPPO [23] combines the denois-
+ing MDP with the robot environment MDP to train diffusion
+policies with PPO, assigning the environment’s advantage to
+the denoising transitions and using an additional denoising
+discount to place greater weight on later transitions.
+GenPO [5] constructs an invertible generative process by
+doubling the action space and alternately updating the two
+components, and applies PPO with the likelihood of the aug-
+mented action. For flow policies, FPO [18] replaces the true
+likelihood ratio with a surrogate ratio built from differences
+in the conditional flow matching loss. ReinFlow [43] injects
+learnable noise at each step with a separate noise network to
+construct a stochastic generation path, and applies PPO with
+its joint likelihood ratio. PhysTune keeps the architecture
+and the sampling procedure of the pretrained planner, and
+treats intermediate samples as latent variables to construct
+an unbiased estimator of the marginal likelihood ratio of a
+motion chunk. We use this estimator as a common impor-
+tance weight and clipping criterion for the gradients of all
+denoising transitions.
+3. Method
+3.1. Preliminaries
+Throughout this section, motion refers to chunks of L frames
+unless stated otherwise. The subscript t indexes diffusion
+steps, and the superscript 1:L indexes frames within a chunk.
+Autoregressive Motion Diffusion. Our motion planner is
+a signal-space diffusion model Gθ trained to generate motion
+chunks autoregressively with the following objective [32, 36,
+46]:
+Lsimple = E
+h
+∥x1:L
+0
+−ˆx1:L
+0,θ (x1:L
+t
+)∥2
+2
+i
+,
+(1)
+where ˆx1:L
+0,θ (x1:L
+t
+) := Gθ(x1:L
+t
+, xpast, t, c) predicts the de-
+noised motion chunk. x1:L
+0
+∈RL×d represents L frames
+of human motion in a d-dimensional SMPL-based [14] rep-
+resentation, with object motion additionally included for
+HOI, and x1:L
+t
+is the noisy motion at diffusion step t. c is
+a condition such as a text prompt or an object point cloud,
+and xpast ∈RLpast×d contains the preceding Lpast frames of
+motion as autoregressive context. We model the reverse tran-
+sition as an isotropic Gaussian pθ(x1:L
+t−1|x1:L
+t
+, c, xpast) =
+N(µθ(x1:L
+t
+, t, c, xpast), σ2
+t I) with µθ(x1:L
+t
+, t, c, xpast) :=
+ηtˆx1:L
+0,θ (x1:L
+t
+) + √αt(1 −¯αt−1)/(1 −¯αt)x1:L
+t
+, where ηt :=
+βt
+√¯αt−1/(1 −¯αt), βt := 1 −αt, ¯αt := Qt
+s=1 αs, and
+¯α0 := 1 [29].
+Proximal Policy Optimization (PPO). PPO [26] is an
+on-policy reinforcement learning (RL) algorithm that uses
+gradient method to minimize the following clipped surrogate
+objective:
+LPPO = −Eh
+
+min
+ r(θ)Ah, clip (r(θ), 1 −ϵ, 1 + ϵ) Ah
+,
+(2)
+where r(θ) = πθ(ah|sh)/πθold(ah|sh) is the likelihood ra-
+tio of the current policy to the rollout policy for the sampled
+action at state sh and time h (hereafter, the action ratio).
+θold denotes the parameters of the rollout policy and is ab-
+breviated as old. Ah ∈R is the advantage estimate and ϵ
+determines the clipping range. Clipping limits the incentive
+for large action-ratio change, moderating policy updates.
+3.2. Method Overview
+Fig. 2 illustrates how PhysTune fine-tunes a motion planner
+through physics simulation. πphys is a physics-based con-
+troller pretrained to imitate a motion dataset [11, 16] in
+physics simulation [17]. The motion planner Gθ acts as the
+RL policy and generates a motion chunk as its action. The
+controller πphys tracks the chunk in the non-differentiable
+physics simulator Λ, yielding the executed motion x1:L
+exec. The
+planner therefore interacts with the composite environment
+Λ◦πphys [13, 24, 32]. To align the generated and the executed
+motions, we fine-tune Gθ with PPO toward the following
+objective:
+min
+θ
+Eh
+
+∥x1:L
+exec −x1:L
+0
+∥2
+2
+
+,
+(3)
+where x1:L
+0
+is the final sample from the planner’s reverse
+diffusion process. We treat each chunk spanning L physics
+frames as a temporally extended action in a semi-MDP [30],
+as in action-chunking RL [12].
+Exact evaluation of a diffusion policy’s action likeli-
+hood generally requires marginalizing intermediate variables
+along its high-dimensional denoising trajectory, making the
+PPO action ratio intractable. PhysTune constructs an unbi-
+ased action-ratio estimator using importance sampling and
+uses it to optimize a PPO objective over motion chunks
+(Sec. 3.3). We analyze the estimator’s variance to identify a
+3
+
+
+Closed-loop Environment
+(a)
+“A person walks.”
+object geometry
+Motion Planner
+Environment
+πphys
+Simulator
+Λ
+Lpast
+PhysTune
+rdiﬀ(θ), Ah
+LPhysTune
+Mh(θ)
+= 0
+No update
+(b)
+x0
+x1
+x2
+x3
+xT
+· · ·
+x0:T ∼pold
+pold(x1|x2)
+pold(x2|x3)
+pθ(x1|x2)
+pθ(x2|x3)
+µθref (x1)
+rdiﬀ,3(θ)
+rdiﬀ,2(θ)
+rdiﬀ,T (θ)
+· · ·
+= 1
+motion chunk
+simulated motion
+past motion
+frozen transition
+ratio multiplication
+update
+Figure 2. Method overview. (a) Closed-loop execution. The autoregressive motion diffusion planner generates a motion chunk, which the
+controller tracks frame by frame in the simulator. The resulting motion conditions the next planning step. (b) Planner optimization. We
+treat each motion chunk as a single action in the objective LPhysTune (Eq. (7)). For a denoising trajectory sampled from the rollout policy, we
+compute rdiff(θ) by multiplying the current-to-rollout likelihood ratio over all reverse transitions. When clipping is inactive for the sampled
+action, all denoising transition except the last contribute to the policy gradient. We omit the conditioning state sh from the transition labels
+for clarity.
+source of training instability (Sec. 3.4) and describe physics-
+loop fine-tuning in Sec. 3.5.
+3.3. Optimizing the Reverse Process via Importance
+Sampling
+Prior denoising-as-MDP methods [4, 6, 23] avoid marginal
+likelihood evaluation by treating each reverse transition as
+an action. DPPO [23] combines this formula with the envi-
+ronment MDP to optimize each transition with PPO. These
+methods [4, 23] clip each transition ratio independently, so
+clipping can suppress different transitions within the same
+motion chunk. PhysTune treats intermediate noisy states as
+latent variables and applies clipping to the likelihood ratio
+of the entire generation trajectory, defining a PPO objective
+over motion chunks.
+Let Gθ induce the motion chunk distribution pθ. We de-
+fine the action as the generated motion chunk and the state
+as the condition c paired with the most recently executed
+motion history:
+ah:h+L−1 := x1:L
+0
+, sh := (c, xpast).
+For brevity, we omit the frame superscript 1:L in the tran-
+sition probabilities below. Treating the intermediate noisy
+states as latent variables z := x1:T , the marginal distribution
+of the action is
+pθ(ah:h+L−1|sh) =
+Z
+pθ(ah:h+L−1, z|sh) dz,
+(4)
+where pθ(ah:h+L−1, z|sh) = pθ(x0:T |sh) is the joint distri-
+bution of the reverse process. In this setting, the action ratio
+in Eq. (2) is r(θ) = pθ(ah:h+L−1|sh)/pold(ah:h+L−1|sh).
+Importance Sampling-based Action Ratio Estimation.
+Computing r(θ) directly requires evaluating the intractable
+integral in Eq. (4). During data collection, the rollout policy
+pold jointly samples (x0, z). We use these stored trajectories
+to estimate r(θ) by importance sampling (IS), with the pos-
+terior pold(z|x0, sh) as the proposal distribution. Applying
+IS and using the Markov factorization yields
+r(θ) =
+Z
+pθ(x0:T |sh)
+pold(x0:T |sh) pold(z|x0, sh) dz
+= Epold(z|x0,sh) [rdiff(θ)] ,
+(5)
+where rdiff(θ) := QT
+t=1 rdiff,t(θ) is the likelihood ratio of the
+full denoising trajectory. The initial noise density cancels
+because both policies share the same initial noise distri-
+bution, leaving one likelihood ratio per reverse transition,
+rdiff,t(θ) := pθ(xt−1|xt, sh)/pold(xt−1|xt, sh). By Eq. (5),
+rdiff(θ) is an unbiased estimator of the action ratio r(θ) con-
+ditioned on x0 and sh. PhysTune applies PPO clipping to
+this estimator at the trajectory level, so all denoising transi-
+tions within a chunk share a single clipping decision and the
+same chunk advantage.
+With the previous policy and the advantage Ah fixed,
+Eq. (5) and the log-derivative trick give the gradient of the
+unclipped surrogate objective as
+∇θEh
+
+r(θ)Ah
+=
+Eh,pold(z|x0,sh),x0
+h
+rdiff(θ)
+T
+X
+t=1
+∇θ log pθ(xt−1|xt, sh) Ahi
+.
+(6)
+4
+
+
+We implement the trajectory-level PPO-CLIP update for
+PhysTune by minimizing the following loss (see Sec. S2 for
+the derivation):
+LPhysTune = −Eh, x0:T ∼pold
+h
+sg
+ Mh(θ) rdiff(θ)
+
+Ah
+·
+T
+X
+t=1
+log pθ
+ xt−1|xt, sh i
+,
+(7)
+where Mh(θ) := 1{rdiff(θ)Ah ≤clip(rdiff(θ), 1 −ϵ, 1 +
+ϵ)Ah} sets a sample’s gradient to zero when clipping makes
+the surrogate locally constant. Here, 1{·} denotes the in-
+dicator function and sg denotes the stop-gradient operator.
+During training, we add the regularization term from [6]
+to Eq. (7).
+3.4. Variance of Importance Sampling
+High variance in the IS likelihood-ratio estimator of Eq. (5)
+can destabilize policy updates. We analyze how changes in
+denoised prediction contribute to this variance and use the
+analysis to limit variance growth during fine-tuning.
+The conditional variance of rdiff(θ) given an action x0 is
+Var(rdiff(θ) | x0) = Epold(z|x0,sh)
+
+rdiff(θ)2
+−r(θ)2. (8)
+Since Eq. (7) averages over complete trajectory x0:T , we
+average the conditional variance in Eq. (8) over the action
+distribution pold(x0) to obtain
+Ex0 [Var(rdiff(θ) | x0)] = Ex0:T
+
+rdiff(θ)2
+−Ex0
+
+r(θ)2
+= Var(rdiff(θ)) −Var(r(θ))
+≤Var(rdiff(θ)),
+(9)
+where x0:T , x0 ∼pold. Since both likelihood ratios have
+mean one, the second equality of Eq. (9) follows from
+Var(rdiff(θ)) = Ex0:T [rdiff(θ)2] −1 and Var(r(θ)) =
+Ex0[r(θ)2]−1. The variance of the full-trajectory likelihood
+ratio, Var(rdiff(θ)), thus bounds the average conditional vari-
+ance from above. We decompose this bound into a sum of
+contributions from individual reverse transitions as follows.
+Var(rdiff(θ)) =
+T
+X
+t=1
+Ex0:T
+
+vt(xt)
+ Y
+s>t
+rdiff,s(θ)
+!2
+,
+(10)
+where vt(xt) := exp
+ wt∥δˆx0(xt)∥2
+2
+
+−1, δˆx0(xt) :=
+ˆx0,θ(xt) −ˆx0,old(xt), and wt := (ηt/σt)2. σ2
+t = βt(1 −
+¯αt−1)/(1 −¯αt) [10] is the variance of the DDPM [10] re-
+verse transition.
+In Eq. (10), vt(xt) grows exponentially with the squared
+distance between the denoised motion predictions of the
+updated and rollout policies, with sensitivity set by wt. At
+Algorithm 1 PhysTune
+Input: Pretrained motion planner pθref
+Motion dataset D
+Physics-based policy πphys
+Output: Finetuned motion planner pθ
+1: pθ ←pθref; initialize Vϕ.
+2: while true do
+3:
+Bθ = {∅}, BV = {∅}
+4:
+while h ≤H and not terminated do
+5:
+sh = (c, xpast)
+6:
+x1:L
+0:T ∼pθ(·|sh); ah:h+L−1 = x1:L
+0
+, z = x1:L
+1:T
+7:
+x1:L
+exec ←Execute ah:h+L−1; πphys was used.
+8:
+Rh:h+L−1 ←Shaping reward
+9:
+xpast ←xL−Lpast+1:L
+exec
+, sh+L = (c, xpast)
+10:
+Compute Ah by Eq. (11)
+11:
+Bθ ←Bθ ∪{(sh, ah:h+L−1, z, Ah)}
+12:
+BV ←BV ∪{(sh′
+ac , Rh′, sh′+1
+ac
+)}h+L−1
+h′=h
+13:
+h ←h + L
+14:
+end while
+15:
+Update θ on Bθ by Eq. (7); update ϕ on BV
+16: end while
+transitions with large wt, using the same fixed denoiser for
+both policies gives vt(xt) = 0, while a small learning rate
+can limit variance growth by keeping their predictions close.
+Under the default DDPM noise schedule [10], the final tran-
+sition at t = 1 is deterministic (σ2
+1 = 0, ¯α0 = 1). To support
+exploration and allow evaluation of the Gaussian transition
+likelihoods, DPPO [23] sets a lower bound of 0.1 on the
+transition standard deviation σt. With the same lower bound,
+σ1 = 0.1 and η1 = 1, so w1 = 100. Under our noise sched-
+ule, this value exceeds wt at every other transition, making
+the final transition’s likelihood-ratio variance the most sensi-
+tive to given change in the denoised prediction.
+By default, PhysTune uses the frozen pretrained reference
+model for the final denoising transition. Because the updated
+and rollout policies share the model at t = 1, their predic-
+tions coincide, giving δˆx0(x1) = 0. The shared transition
+therefore cancels in the trajectory likelihood ratio, and its
+variance contribution is v1(x1) = 0. The intermediate sam-
+ples x1:T form a latent trajectory initialized from the prior
+p(xT ). The pretrained model then maps x1 to the action x0,
+playing a role analogous to the frozen decoder in a latent
+diffusion model [25]. We compare freezing and fine-tuning
+the final transition in Sec. 4. We provide detailed derivations
+of Eqs. (9) and (10) in Sec. S2.
+3.5. Fine-Tuning in the Physics Loop
+Algorithm 1 summarizes the training procedure for Phys-
+Tune; we describe the reward and critic designs below.
+Reward Shaping. The reward R = 0.5(RPA + RIM)
+combines a physical alignment reward RPA with a reference-
+5
+
+
+motion imitation reward RIM. Considering Eq. (3), we de-
+fine RPA as an exponential reward that increases as the
+error between xi
+exec and xi
+0 decreases at each frame i ∈
+{1, . . . , L} [15]. Maximizing RPA alone can lead to reward
+hacking [1], where repetitive and easy-to-track motion re-
+ceive high reward. To discourage this behavior, we add RIM
+to measure similarity between the executed motion xi
+exec and
+a dataset reference motion xi
+ref (see Sec. S1 for details).
+Critic. Like PPO [26] and DPPO [23], PhysTune uses
+an actor-critic architecture with a critic Vϕ parameterized by
+ϕ to approximate the state-value function V πθ of policy πθ.
+We compute the chunk advantage from discounted rewards
+over executed frames and the critic’s state-value estimates.
+The planner’s input state sh omits physical quantities such
+as contact forces. Our asymmetric critic [20] therefore takes
+both sh and the tracking policy’s physical state sh
+phys as input.
+The resulting chunk advantage Ah is
+Ah =
+L
+X
+i=1
+γ(i −1)Rh+i−1 + γ(L)Vϕ(sh+L
+ac
+) −Vϕ(sh
+ac),
+(11)
+where sh
+ac := (sh, sh
+phys). Rh+i−1 is the reward at physics
+frame (h + i −1), and γ(i) is the cumulative discount factor
+over the first i frames of the chunk. Algorithm 1 summarizes
+the training procedure for PhysTune.
+4. Experiments
+4.1. Setup
+Tasks and Datasets. For T2M, we use HumanML3D [8] to
+generate long-term motion sequences for 32 combinations
+of text instructions [3]. For HOI, we evaluate on distilled
+OMOMO [37], which uses subject-specific teacher policies
+to refine motions from the 17 subjects and 13 objects in
+OMOMO. We reserve subject 14 for testing and use the
+remaining subjects for training.
+Models. We use DiP [32] as the diffusion motion planner
+for both tasks and also evaluate InterDiff [36] on HOI. Both
+planners are autoregressive Transformers [33] with 10 dif-
+fusion timesteps, conditioned on the past motion and a text
+instruction. DiP generates L = 40 frames per motion chunk
+given Lpast = 20 past frames, while InterDiff generates
+L = 25 frames given Lpast = 10 past frames. For HOI, we
+also condition the planner on object geometry using either a
+basis point set (BPS) [21] or a point cloud [22]. DiP is used
+for both tasks and InterDiff for HOI. PHC [15] and Inter-
+Mimic [37] are physics-based tracking policies pretrained
+by imitation learning on AMASS [16] and OMOMO, re-
+spectively. We use PHC as the T2M controller. For HOI, we
+distill a student controller from the frozen InterMimic policy
+so that the student requires only the next frame’s target state
+as its motion reference (see Sec. S1 for further details).
+Comparison with Existing Methods. The baseline pairs
+a pretrained planner (DiP or InterDiff) with a physics-based
+controller (PHC or InterMimic) without fine-tuning. We com-
+pare PhysTune with BRIC [13] and CLoSD [32], which fine-
+tune the controller with the planner fixed (P ←C), and with
+RobotMDM and DPPO, which fine-tune the planner with
+the controller fixed (P →C). DPPO [23] provides a direct
+comparison because it also uses PPO to fine-tune a diffusion
+policy. For bidirectional alignment (P ↔C), we combine
+the planner fine-tuned by PhysTune with BRIC or CLoSD.
+For each task and dataset, we compare fine-tuning methods
+starting from the same pretrained planner and controller.
+Metrics. For both tasks, the success rate is computed
+as the fraction of sequences for which closed-loop execu-
+tion across autoregressive steps reaches or exceeds the input
+sequence length, averaged over all motions. For T2M, we
+terminate an episode when the humanoid’s global root height
+falls to or below 0.15m [32] and define the execution rate as
+the ratio of executed motion length to the ground-truth mo-
+tion length [13]. We evaluate motion expressiveness using
+R-Precision (R-Prec), Multimodal Distance (MM-Dist), Di-
+versity (Div), and Fr´echet Inception Distance (FID) [8]. We
+measure transition smoothness using Peak Jerk (PJ) and Area
+Under the Jerk Curve (AUJ) [3]. To assess physical plausi-
+bility, we accumulate per-frame values of penetration (Pen),
+floating (Float), and foot skating (Skate) over each generated
+motion [38]. We also report metrics weighted by execution
+rate to account for early termination [13].
+For HOI, we evaluate the success rate (PA) using a ter-
+mination condition based on the physical alignment error
+defined in Eq. (3). We also report a contact-based success
+rate (success rate (INT)), which additionally requires the
+simulated hands to reproduce the ground-truth hand–object
+contacts. We measure the tracking error between planned
+and executed motions using the mean per joint position er-
+ror (MPJPE) for the human and the object pose tracking
+error Eo for the object. We average all metrics over 10 trials
+per motion sequence.
+4.2. Performance Evaluations
+Text-to-Motion. In Tab. 1, PhysTune achieves a success rate
+of 0.684 and an R-Prec of 0.422, outperforming both plan-
+ner fine-tuning methods (RobotMDM [27] and DPPO [23])
+and methods that fine-tune the tracking controller [15]
+(BRIC [13] and CLoSD [32]) on both metrics. The gains in
+success rate and R-Prec suggest that more motions can be
+executed to completion while remaining faithful to the next
+instructions. The gains extend to PJ, AUJ, and Float, with a
+similar trend for execution-rate-weighted metrics. Among
+methods that fine-tune the planner, PhysTune achieves the
+lowest PJ (0.05) and AUJ (0.25), indicating smoother transi-
+tions between different instructions.
+Human–Object Interaction. As shown in Tab. 2, Phys-
+Tune achieves the highest motion success rate under the
+6
+
+
+Succ. / Exec.
+Subsequences
+Transition
+Physics-based metrics
+R-prec ↑
+FID ↓
+Div →
+MM-Dist ↓
+FID ↓
+Div →
+PJ →
+AUJ ↓
+Float ↓
+Skate ↓
+Pen ↓
+GT
+-
+0.796
+0.00
+9.34
+2.97
+0.00
+9.54
+0.04
+0.07
+22.57
+4.54
+0.000
+Planner
+FlowMDM [3]
+-
+0.685
+0.29
+9.58
+3.61
+1.38
+8.79
+0.06
+0.51
+21.40
+6.64
+0.04
+DiP [32]
+-
+0.456
+2.30
+7.78
+5.07
+3.27
+7.81
+0.70
+1.80
+11.02
+7.24
+0.07
+-
+Baseline [15, 32]
+0.113 / 0.367
+0.234
+21.63
+5.02
+7.40
+25.23
+5.08
+0.09 (0.25)
+1.07 (5.85)
+22.75 (610.23)
+2.02 (49.60)
+0.03 (0.11)
+P →C
+RobotMDM [27]
+0.276 / 0.565
+0.332
+13.31
+6.21
+6.59
+15.73
+6.43
+0.09 (0.16)
+2.16 (5.28)
+22.89 (129.87)
+3.30 (12.38)
+0.0003 (0.0014)
+DPPO [23]
+0.364 / 0.660
+0.367
+9.08
+6.84
+6.22
+10.45
+6.96
+0.08 (0.13)
+1.74 (3.59)
+20.98 (115.95)
+2.90 (10.39)
+0.0007 (0.008)
+DPPO† [23]
+0.307 / 0.608
+0.338
+10.56
+6.56
+6.42
+11.82
+6.76
+0.07 (0.12)
+1.32 (3.24)
+20.23 (101.20)
+2.17 (7.44)
+0.0005 (0.014)
+PhysTune (x0,θ)
+0.639 / 0.840
+0.393
+9.31
+6.84
+5.95
+11.53
+6.79
+0.05 (0.06)
+0.25 (0.64)
+16.90 (34.50)
+1.61 (2.69)
+0.0001 (0.0004)
+PhysTune
+0.684 / 0.856
+0.422
+6.70
+7.07
+5.63
+7.98
+6.99
+0.06 (0.07)
+0.63 (1.06)
+17.89 (36.06)
+1.80 (2.96)
+0.001 (0.003)
+P ←C
+CLoSD [32]
+0.322 / 0.575
+0.277
+13.03
+6.50
+6.87
+15.53
+6.43
+0.07 (0.12)
+0.42 (2.08)
+22.92 (383.13)
+3.13 (36.51)
+0.03 (0.09)
+BRIC [13]
+0.494 / 0.703
+0.326
+7.96
+7.16
+6.45
+8.90
+7.35
+0.07 (0.11)
+0.45 (1.52)
+18.13 (243.61)
+3.42 (32.98)
+0.04 (0.17)
+P ↔C
+PhysTune+ CLoSD [32]
+0.851 / 0.935
+0.426
+8.23
+6.79
+5.59
+10.87
+6.22
+0.05 (0.05)
+0.30 (0.45)
+16.76 (22.78)
+3.72 (4.95)
+0.0004 (0.001)
+PhysTune+ BRIC [13]
+0.839 / 0.940
+0.458
+6.20
+7.18
+5.34
+7.49
+7.22
+0.05 (0.05)
+0.49 (0.64)
+15.33 (18.34)
+2.98 (3.42)
+0.0002 (0.0006)
+Table 1. Comparisons on T2M using the long-term HumanML3D dataset [3, 8]. In the first column, “P →C” denotes fine-tuning the
+motion planner using feedback from physics simulation, and “P ←C” denotes fine-tuning the physics-based controller to track the generated
+plans. “P ↔C” combines both alignment directions, and “Planner” denotes evaluation of the kinematic motion planner without simulation.
+The DPPO variant marked with “†” uses the same frame-level critic as PhysTune. The variant of PhysTune labeled (x0,θ) fine-tunes the final
+denoising transition, which is frozen in the default setting. For the physical plausibility, PJ and AUJ, values in parentheses are weighted by
+the execution rate to account for early termination.
+OMOMO [11]-Train
+OMOMO [11]-Test
+Succ. (INT) ↑
+Succ. (PA) ↑
+MPJPE ↓
+Eo ↓
+AUJH ↓
+AUJO ↓
+Succ. (INT) ↑
+Succ. (PA) ↑
+MPJPE ↓
+Eo ↓
+AUJH ↓
+AUJO ↓
+-
+GT
+0.849
+0.858
+0.055
+0.099
+15.55
+3.33
+0.799
+0.802
+0.059
+0.114
+9.75
+2.82
+-
+Baseline [32, 37]
+0.758
+0.793
+0.056
+0.116
+19.69
+4.46
+0.546
+0.630
+0.065
+0.151
+15.91
+3.21
+Baseline# [36, 37]
+0.436
+0.593
+0.059
+0.163
+17.48
+3.36
+0.243
+0.526
+0.058
+0.183
+12.26
+2.41
+P →C
+RobotMDM [27]
+0.754
+0.790
+0.056
+0.116
+20.01
+4.60
+0.552
+0.630
+0.065
+0.154
+14.51
+3.09
+DPPO [23]
+0.760
+0.788
+0.056
+0.116
+20.00
+4.52
+0.563
+0.643
+0.065
+0.155
+15.19
+3.13
+DPPO† [23]
+0.762
+0.799
+0.054
+0.114
+19.12
+4.52
+0.562
+0.665
+0.061
+0.149
+12.50
+2.70
+PhysTune (x0,θ)
+0.779
+0.822
+0.055
+0.113
+18.28
+4.25
+0.613
+0.704
+0.061
+0.145
+13.07
+2.91
+PhysTune
+0.781
+0.824
+0.054
+0.112
+18.93
+4.24
+0.626
+0.722
+0.059
+0.141
+14.21
+3.26
+PhysTune#
+0.523
+0.721
+0.053
+0.142
+16.21
+3.23
+0.292
+0.674
+0.048
+0.156
+9.64
+1.95
+P ←C
+CLoSD [32]
+0.788
+0.847
+0.060
+0.114
+17.40
+3.88
+0.615
+0.727
+0.068
+0.150
+14.04
+3.21
+BRIC [13]
+0.794
+0.840
+0.058
+0.112
+16.72
+4.20
+0.631
+0.736
+0.068
+0.145
+12.40
+3.02
+P ↔C
+PhysTune+ CLoSD [32]
+0.793
+0.868
+0.058
+0.111
+17.44
+3.70
+0.690
+0.797
+0.061
+0.136
+12.06
+2.64
+PhysTune+ BRIC [13]
+0.803
+0.871
+0.057
+0.109
+17.46
+3.89
+0.680
+0.804
+0.061
+0.138
+11.92
+2.55
+Table 2. Human–object interaction on OMOMO [11] dataset. Entries marked with “#” use InterDiff [36] as the motion planner. We
+compute all metrics, including those reported for GT, on motions executed in physically simulation. AUJH and AUJO denote the areas under
+the jerk curve for the human and the object, respectively.
+tracking-error termination criterion and the highest frame-
+wise contact accuracy, Succ. (INT). With plans generated
+by PhysTune, the controller completes more sequences and
+more accurately reproduces the annotated human–object
+contacts. Fine-tuning improves the performance over the
+corresponding baseline for both DiP [32] and InterDiff [36].
+The smaller gains on HOI than on T2M may partly reflect
+differences in the training data. The OMOMO [11] motions
+used for HOI have already been refined in physics simula-
+tion [37] and therefore contain fewer physical artifacts for
+fine-tuning to correct than the motion capture sequences in
+HumanML3D [8].
+Ablation Study. DPPO [23] treats a motion chunk as
+one environment step and estimates one value per chunk,
+whereas PhysTune estimates a value per frame to match the
+per-frame rewards (Sec. 3.5). We construct DPPO† by re-
+placing DPPO’s chunk-level critic with the frame-level critic
+used in PhysTune while retaining the original DPPO objec-
+tive. This change alone yields lower performance on T2M
+and slightly better performance on HOI (Tabs. 1 and 2). With
+both methods using the same frame-level critic design, Phys-
+Tune achieves a success rate of 38%p higher than DPPO†
+on T2M and 6%p higher on HOI. We examine the effect of
+freezing the final denoising transition in Sec. 4.3.
+Bidirectional Physical Alignment. We pair the planner
+fine-tuned by PhysTune with BRIC [13] and CLoSD [32],
+both of which adapt the tracking controller to the generated
+plans. Adding PhysTune to controller fine-tuning raises the
+T2M R-Prec of BRIC by 0.132 and the HOI Succ. (INT) of
+CLoSD by 7.5 points (last two rows of Tabs. 1 and 2). On
+T2M, bidirectional alignment also achieves a higher R-Prec
+than the kinematic planner DiP [32] alone. Even a fine-tuned
+controller can deviate from the intended motion when a plan
+is physically infeasible. By reducing these artifacts in the
+plan, PhysTune may help the controller reproduce the actions
+specified by the text more faithfully.
+Qualitative Results. In Fig. 4(a), the three colors dis-
+tinguish the motion segments corresponding to successive
+7
+
+
+Task
+Last step
+Var(rdiff(θ)) ↓
+Task
+Last step
+Var(rdiff(θ)) ↓
+T2M
+x0,θ
+0.056
+HOI
+x0,θ
+8.7 × 10−3
+x0,θref (PhysTune)
+0.014
+x0,θref (PhysTune)
+2.0 × 10−3
+Table 3. Variance of the latent-variable likelihood ratio. Using
+DiP [32] as the motion planner, we compare freezing the pretrained
+final denoising transition (x0,θref) with fine-tuning it (x0,θ).
+1k
+2k
+3k
+4k
+5k
+6k
+7k
+30
+40
+50
+60
+70
+Success rate (%)
+fixed last step
+learned last step
+0.5k
+1k
+1.5k
+Epochs
+65
+70
+75
+Success rate (PA) (%)
+1k
+2k
+3k
+4k
+5k
+6k
+7k
+0.30
+0.35
+0.40
+R-precision (Top 3)
+0.5k
+1k
+1.5k
+Epochs
+54
+56
+58
+60
+62
+64
+Success rate (INT) (%)
+Figure 3. Effect of freezing the final denoising transition. The top
+row shows T2M success rate and R-precision. The bottom shows
+HOI success rates (PA, INT) on HOI. Blue and orange curves cor-
+respond to freezing and fine-tuning the final transition, respectively.
+Shaded regions indicate 95% confidence intervals.
+T2M instructions. RobotMDM falls during a transition,
+while PhysTune completes both transitions without falling.
+In Fig. 4(b), DPPO drops the chair while carrying it, whereas
+PhysTune lifts the chair, maintaining contact while carry-
+ing it, and sets it down. In the T2M example at the top
+of Fig. 1, PhysTune + BRIC lands the “Cartwheel”, while
+the pretrained model falls. In the HOI examples at the bot-
+tom, PhysTune maintains hand–object contact where the
+pretrained model loses it.
+4.3. Discussion about the Variance
+Latent-Variable Ratio. We test the variance analysis
+in Sec. 3.4 by comparing two settings of the final denoising
+transition at t = 1. In Tab. 3, “x0,θref” denotes the setting
+in which we freeze the pretrained transition, and “x0,θ” in
+which we train it with a positive noise standard deviation
+σ1 > 0, as in DPPO. On both T2M and HOI, freezing the
+transition reduces the variance of rdiff(θ), consistent with
+our analysis. The lower variance coincides with faster im-
+provement during training and higher final performance on
+both tasks (Fig. 3).
+Effect on Physical Plausibility. Training the final transi-
+tion yields better scores on some physical plausibility met-
+rics. We hypothesize that the frozen transition, learned solely
+from motion data, shifts the output towards the training dis-
+tribution and partially offsets the physical corrections made
+in early denoising steps.
+Early termination
+Planned joints
+PhysTune
+RobotMDM
+RobotMDM at termination
+(a)
+Planned pose
+Object point cloud
+Simulated chair
+PhysTune
+DPPO
+DPPO at termination
+(b)
+Figure 4. Qualitative results on (a) T2M and (b) HOI. Red
+markers show the generated motion, and the blue humanoid marks
+the termination frame. In (a), motion progresses from green to
+purple. In (b), opacity increases over time, and the green point cloud
+shows the generated object pose. The right-hand insets highlight
+where each baseline fails.
+4.4. Limitation
+Although PhysTune improves over the baseline on HOI, the
+gains are smaller than on T2M. Physics-based refinement
+of the HOI training data may leave fewer artifacts for fine-
+tuning to correct. We also hypothesize that HOI fine-tuning
+is more difficult because the planner must balance rewards
+for tracking human motion, tracking object pose, and match-
+ing human–object contact. Future work could investigate
+whether adapting these reward weights during fine-tuning
+improves contact accuracy while preserving human and ob-
+ject tracking accuracy.
+5. Conclusion
+We present PhysTune, a method that fine-tunes an autore-
+gressive motion diffusion planner using feedback from
+closed-loop execution in a physics simulator. We treat
+each motion chunk as a single action and use importance
+sampling over the latent diffusion path to estimate the
+action-level likelihood ratio for PPO. Our analysis of how
+individual denoising transitions contribute to the variance
+of this estimator motivates fixing the final transition to that
+of the pretrained model. Experiments on T2M and HOI
+show that PhysTune narrows the gap between planned and
+executed motion and improves execution success rates
+across different motion planners. Combining PhysTune with
+existing controller adaptation methods yields further gains,
+indicating that training the planner to produce executable
+motions complements training the controller to track them.
+References
+[1] Dario Amodei, Chris Olah, Jacob Steinhardt, Paul Christiano,
+John Schulman, and Dan Man´e. Concrete problems in ai
+safety. arXiv preprint arXiv:1606.06565, 2016. 6
+[2] Jiacheng Bao, Haoran Yang, Yucheng Xin, Junhong Liu,
+8
+
+
+Yuecheng Xu, Han Liang, Pengfei Han, Xiaoguang Ma, Dong
+Wang, and Bin Zhao. Phygile: Physics-prefix guided motion
+generation for agile general humanoid motion tracking. arXiv
+preprint arXiv:2603.19305, 2026. 2
+[3] German Barquero, Sergio Escalera, and Cristina Palmero.
+Seamless human motion composition with blended positional
+encodings. In Proceedings of the IEEE/CVF Conference on
+Computer Vision and Pattern Recognition, pages 457–469,
+2024. 6, 7
+[4] Kevin Black, Michael Janner, Yilun Du, Ilya Kostrikov, and
+Sergey Levine. Training diffusion models with reinforce-
+ment learning. In The Twelfth International Conference on
+Learning Representations, 2024. 2, 3, 4
+[5] Shutong Ding, Ke Hu, Shan Zhong, Haoyang Luo, Weinan
+Zhang, Jingya Wang, Jun Wang, and Ye Shi. Genpo: Gener-
+ative diffusion models meet on-policy reinforcement learn-
+ing. Advances in neural information processing systems, 38:
+130443–130474, 2026. 3
+[6] Ying
+Fan,
+Olivia
+Watkins,
+Yuqing
+Du,
+Hao
+Liu,
+Moonkyung Ryu, Craig Boutilier, Pieter Abbeel, Mo-
+hammad Ghavamzadeh, Kangwook Lee, and Kimin Lee.
+Dpok: Reinforcement learning for fine-tuning text-to-image
+diffusion models. Advances in Neural Information Processing
+Systems, 36:79858–79885, 2023. 3, 4, 5
+[7] Zhaoyuan Gu, Yipu Chen, Zimeng Chai, Alfred Cueva, Thong
+Nguyen, Yifan Wu, Huishu Xue, Minji Kim, Isaac Legene,
+Fukang Liu, et al. Refine-dp: Diffusion policy fine-tuning
+for humanoid loco-manipulation via reinforcement learning.
+IEEE Robotics and Automation Letters, 2026. 3
+[8] Chuan Guo, Shihao Zou, Xinxin Zuo, Sen Wang, Wei Ji,
+Xingyu Li, and Li Cheng. Generating diverse and natural 3d
+human motions from text. In Proceedings of the IEEE/CVF
+conference on computer vision and pattern recognition, pages
+5152–5161, 2022. 2, 6, 7
+[9] Gaoge Han, Mingjiang Liang, Jinglei Tang, Yongkang Cheng,
+Wei Liu, and Shaoli Huang. Reindiffuse: Crafting physically
+plausible motions with reinforced diffusion model. In 2025
+IEEE/CVF Winter Conference on Applications of Computer
+Vision (WACV), pages 2218–2227. IEEE, 2025. 3
+[10] Jonathan Ho, Ajay Jain, and Pieter Abbeel. Denoising diffu-
+sion probabilistic models. Advances in neural information
+processing systems, 33:6840–6851, 2020. 5
+[11] Jiaman Li, Jiajun Wu, and C Karen Liu. Object motion guided
+human motion synthesis. ACM Transactions on Graphics
+(TOG), 42(6):1–11, 2023. 1, 2, 3, 7
+[12] Qiyang Li, Zhiyuan Paul Zhou, and Sergey Levine. Rein-
+forcement learning with action chunking. Advances in Neural
+Information Processing Systems, 38:55518–55553, 2026. 3
+[13] Dohun Lim, Minji Kim, Jaewoon Lim, and Sungchan Kim.
+Bric: Bridging kinematic plans and physical control at test
+time. In Proceedings of the AAAI Conference on Artificial
+Intelligence, pages 23505–23513, 2026. 1, 2, 3, 6, 7
+[14] Matthew Loper, Naureen Mahmood, Javier Romero, Gerard
+Pons-Moll, and Michael J Black. Smpl: a skinned multi-
+person linear model. ACM Transactions On Graphics, 34(6):
+1–16, 2015. 3
+[15] Zhengyi Luo, Jinkun Cao, Kris Kitani, Weipeng Xu, et al.
+Perpetual humanoid control for real-time simulated avatars.
+In Proceedings of the IEEE/CVF International Conference
+on Computer Vision, pages 10895–10904, 2023. 2, 6, 7
+[16] Naureen Mahmood, Nima Ghorbani, Nikolaus F Troje, Ger-
+ard Pons-Moll, and Michael J Black. Amass: Archive of
+motion capture as surface shapes. In IEEE/CVF International
+Conference on Computer Vision, 2019. 3, 6
+[17] Viktor Makoviychuk, Lukasz Wawrzyniak, Yunrong Guo,
+Michelle Lu, Kier Storey, Miles Macklin, David Hoeller,
+Nikita Rudin, Arthur Allshire, Ankur Handa, and Gavriel
+State. Isaac gym: High performance GPU based physics
+simulation for robot learning. In Thirty-fifth Conference on
+Neural Information Processing Systems Datasets and Bench-
+marks Track (Round 2), 2021. 3
+[18] David McAllister, Songwei Ge, Brent Yi, Chung Min Kim,
+Ethan Weber, Hongsuk Choi, Haiwen Feng, and Angjoo
+Kanazawa.
+Flow matching policy gradients.
+In Interna-
+tional Conference on Learning Representations, pages 36352–
+36372, 2026. 3
+[19] Xue Bin Peng, Pieter Abbeel, Sergey Levine, and Michiel
+Van de Panne. Deepmimic: Example-guided deep reinforce-
+ment learning of physics-based character skills. ACM Trans-
+actions On Graphics (TOG), 37(4):1–14, 2018. 2
+[20] Lerrel Pinto, Marcin Andrychowicz, Peter Welinder, Woj-
+ciech Zaremba, and Pieter Abbeel. Asymmetric actor critic
+for image-based robot learning. In Proceedings of Robotics:
+Science and Systems, Pittsburgh, Pennsylvania, 2018. 6
+[21] Sergey Prokudin, Christoph Lassner, and Javier Romero. Ef-
+ficient learning on point clouds with basis point sets. In
+2019 IEEE/CVF International Conference on Computer Vi-
+sion Workshop (ICCVW), pages 3072–3081. IEEE, 2019. 6
+[22] Charles R Qi, Hao Su, Kaichun Mo, and Leonidas J Guibas.
+Pointnet: Deep learning on point sets for 3d classification
+and segmentation. In Proceedings of the IEEE conference
+on computer vision and pattern recognition, pages 652–660,
+2017. 6
+[23] Allen Ren, Justin Lidard, Lars Ankile, Anthony Simeonov,
+Pulkit Agrawal, Anirudha Majumdar, Benjamin Burchfiel,
+Hongkai Dai, and Max Simchowitz. Diffusion policy pol-
+icy optimization. In International Conference on Learning
+Representations, pages 77288–77329, 2025. 2, 3, 4, 5, 6, 7
+[24] Jiawei Ren, Mingyuan Zhang, Cunjun Yu, Xiao Ma, Liang
+Pan, and Ziwei Liu. Insactor: Instruction-driven physics-
+based characters. Advances in Neural Information Processing
+Systems, 2023. 1, 2, 3
+[25] Robin Rombach, Andreas Blattmann, Dominik Lorenz,
+Patrick Esser, and Bj¨orn Ommer.
+High-resolution image
+synthesis with latent diffusion models. In IEEE/CVF Con-
+ference on Computer Vision and Pattern Recognition, 2022.
+5
+[26] John Schulman, Filip Wolski, Prafulla Dhariwal, Alec Rad-
+ford, and Oleg Klimov. Proximal policy optimization algo-
+rithms. arXiv preprint arXiv:1707.06347, 2017. 2, 3, 6
+[27] Agon Serifi, Ruben Grandia, Espen Knoop, Markus Gross,
+and Moritz B¨acher. Robot motion diffusion model: Motion
+generation for robotic characters. In SIGGRAPH asia 2024
+conference papers, pages 1–9, 2024. 2, 6, 7
+[28] Zhihong Shao, Peiyi Wang, Qihao Zhu, Runxin Xu, Junxiao
+Song, Xiao Bi, Haowei Zhang, Mingchuan Zhang, YK Li,
+9
+
+
+Yang Wu, et al. Deepseekmath: Pushing the limits of mathe-
+matical reasoning in open language models. arXiv preprint
+arXiv:2402.03300, 2024. 2, 3
+[29] Jiaming Song, Chenlin Meng, and Stefano Ermon. Denoising
+diffusion implicit models. In International Conference on
+Learning Representations, 2021. 3
+[30] Richard S Sutton, Doina Precup, and Satinder Singh. Between
+mdps and semi-mdps: A framework for temporal abstraction
+in reinforcement learning. Artificial intelligence, 112(1-2):
+181–211, 1999. 3
+[31] Guy Tevet, Sigal Raab, Brian Gordon, Yonatan Shafir, Daniel
+Cohen-Or, and Amit H Bermano. Human motion diffusion
+model. arXiv preprint arXiv:2209.14916, 2022. 1
+[32] Guy Tevet, Sigal Raab, Setareh Cohan, Daniele Reda,
+Zhengyi Luo, Xue Bin Peng, Amit Haim Bermano, and
+Michiel van de Panne. CLoSD: Closing the loop between
+simulation and diffusion for multi-task character control. In
+The Thirteenth International Conference on Learning Repre-
+sentations, 2025. 1, 2, 3, 6, 7, 8
+[33] Ashish Vaswani, Noam Shazeer, Niki Parmar, Jakob Uszko-
+reit, Llion Jones, Aidan N Gomez, Łukasz Kaiser, and Illia
+Polosukhin. Attention is all you need. Advances in neural
+information processing systems, 30, 2017. 6
+[34] Bram Wallace, Meihua Dang, Rafael Rafailov, Linqi Zhou,
+Aaron Lou, Senthil Purushwalkam, Stefano Ermon, Caiming
+Xiong, Shafiq Joty, and Nikhil Naik. Diffusion model align-
+ment using direct preference optimization. In Proceedings of
+the IEEE/CVF Conference on Computer Vision and Pattern
+Recognition, pages 8228–8238, 2024. 3
+[35] Michael Xu, Yi Shi, KangKang Yin, and Xue Bin Peng. Parc:
+Physics-based augmentation with reinforcement learning for
+character controllers. In Proceedings of the Special Interest
+Group on Computer Graphics and Interactive Techniques
+Conference Conference Papers, pages 1–11, 2025. 2
+[36] Sirui Xu, Zhengyuan Li, Yu-Xiong Wang, and Liang-Yan
+Gui. Interdiff: Generating 3d human-object interactions with
+physics-informed diffusion. In Proceedings of the IEEE/CVF
+International Conference on Computer Vision, pages 14928–
+14940, 2023. 1, 3, 6, 7
+[37] Sirui Xu, Hung Yu Ling, Yu-Xiong Wang, and Liang-Yan
+Gui. Intermimic: Towards universal whole-body control for
+physics-based human-object interactions. In Proceedings of
+the Computer Vision and Pattern Recognition Conference,
+pages 12266–12277, 2025. 2, 6, 7
+[38] Ye Yuan, Jiaming Song, Umar Iqbal, Arash Vahdat, and Jan
+Kautz. Physdiff: Physics-guided human motion diffusion
+model. In IEEE/CVF International Conference on Computer
+Vision, 2023. 2, 6
+[39] Junpeng Yue, Zepeng Wang, Yuxuan Wang, Weishuai Zeng,
+Jiangxing Wang, Xinrun Xu, Yu Zhang, Sipeng Zheng, Ziluo
+Ding, and Zongqing Lu. Rl from physical feedback: Aligning
+large motion models with humanoid control. arXiv preprint
+arXiv:2506.12769, 2025. 2, 3
+[40] Mingyuan Zhang, Xinying Guo, Liang Pan, Zhongang Cai,
+Fangzhou Hong, Huirong Li, Lei Yang, and Ziwei Liu. Re-
+modiffuse: Retrieval-augmented motion diffusion model. In
+Proceedings of the IEEE/CVF International Conference on
+Computer Vision, pages 364–373, 2023. 1
+[41] Mingyuan Zhang, Zhongang Cai, Liang Pan, Fangzhou Hong,
+Xinying Guo, Lei Yang, and Ziwei Liu. Motiondiffuse: Text-
+driven human motion generation with diffusion model. IEEE
+transactions on pattern analysis and machine intelligence, 46
+(6):4115–4128, 2024.
+[42] Mingyuan Zhang, Daisheng Jin, Chenyang Gu, Fangzhou
+Hong, Zhongang Cai, Jingfang Huang, Chongzhi Zhang,
+Xinying Guo, Lei Yang, Ying He, and Ziwei Liu. Large
+motion model for unified multi-modal motion generation. In
+European Conference on Computer Vision, 2024. 1
+[43] Tonghe Zhang, Chao Yu, Sichang Su, and Yu Wang. Reinflow:
+Fine-tuning flow matching policy with online reinforcement
+learning. Advances in Neural Information Processing Systems,
+38:106282–106319, 2026. 3
+[44] Yonghao Zhang, Qiang He, Yanguang Wan, Yinda Zhang,
+Xiaoming Deng, Cuixia Ma, and Hongan Wang. Diffgrasp:
+Whole-body grasping synthesis guided by object motion using
+a diffusion model. In Proceedings of the AAAI Conference on
+Artificial Intelligence, pages 10320–10328, 2025. 1
+[45] Yangsong Zhang, Anujith Muraleedharan, Rikhat Akizhanov,
+Abdul Ahad Butt, G¨ul Varol, Pascal Fua, Fabio Pizzati,
+and Ivan Laptev.
+Physmodpo: Physically-plausible hu-
+manoid motion with preference optimization. arXiv preprint
+arXiv:2603.13228, 2026. 2
+[46] Kaifeng Zhao, Gen Li, and Siyu Tang.
+Dartcontrol: A
+diffusion-based autoregressive motion model for real-time
+text-driven motion control. In The Thirteenth International
+Conference on Learning Representations, 2025. 3
+10

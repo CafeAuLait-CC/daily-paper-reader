@@ -48,17 +48,17 @@
 <section class="dpr-home-dashboard-card dpr-home-report-card">
   <div class="dpr-home-dashboard-header">
     <div>
-      <span class="dpr-home-dashboard-kicker">2026-12-05</span>
+      <span class="dpr-home-dashboard-kicker">2026-12-13</span>
       <h3 class="dpr-home-dashboard-title">今日汇总</h3>
     </div>
-    <strong class="dpr-home-dashboard-count">共 7 篇</strong>
+    <strong class="dpr-home-dashboard-count">共 13 篇</strong>
   </div>
   <dl class="dpr-home-dashboard-stats">
     <div class="dpr-home-dashboard-stat"><dt>累计更新</dt><dd>1 次</dd></div>
-    <div class="dpr-home-dashboard-stat"><dt>精读</dt><dd>2</dd></div>
-    <div class="dpr-home-dashboard-stat"><dt>速读</dt><dd>5</dd></div>
+    <div class="dpr-home-dashboard-stat"><dt>精读</dt><dd>6</dd></div>
+    <div class="dpr-home-dashboard-stat"><dt>速读</dt><dd>7</dd></div>
   </dl>
-  <p class="dpr-home-dashboard-body">最近更新：2026-12-05 01:24:32 UTC<br>状态：成功</p>
+  <p class="dpr-home-dashboard-body">最近更新：2026-12-13 08:38:15 UTC<br>状态：成功</p>
 </section>
 <section class="dpr-home-dashboard-card dpr-home-brief-card">
   <div class="dpr-home-dashboard-header">
@@ -69,7 +69,7 @@
     <strong class="dpr-home-dashboard-count">AI</strong>
   </div>
   <div class="dpr-home-dashboard-body">
-<p>今日精选7篇，精读2篇、速读5篇，聚焦文本驱动动作生成与视频驱动动画。最值得看的是8.0分的《Long-Form Joint Speech and Gesture Synthesis from Text with Diffusion Forcing》与《RoboMo》，分别探索长时语音手势联合合成和人形运动生成与全身动力学的桥接。普通读者可先读这两篇精读论文，再按兴趣浏览视频网格动画与语言驱动人-场景交互方向。</p>
+<p>今日精读 6 篇、速读 7 篇，共筛选 13 篇，重点集中在多人动作合成与可控的人机（人类-相机）运动生成。最值得关注的是两篇 9.0 分工作：Pair2Scene 用无需训练的方式组合扩散先验，实现多人动作合成；MotionMontage 面向可控的电影化人机（人类-相机）运动生成。普通读者可先浏览这两篇的演示或摘要，再根据兴趣决定是否细读方法细节。</p>
   </div>
 </section>
 <section class="dpr-home-dashboard-card dpr-home-deep-card">
@@ -78,12 +78,12 @@
       <span class="dpr-home-dashboard-kicker">今日累计</span>
       <h3 class="dpr-home-dashboard-title">精读推荐</h3>
     </div>
-    <strong class="dpr-home-dashboard-count">2 篇</strong>
+    <strong class="dpr-home-dashboard-count">6 篇</strong>
   </div>
   <div class="dpr-home-dashboard-body">
-<ul class="dpr-home-dashboard-paper-list"><li><span class="dpr-home-dashboard-paper-title" title="Long-Form Joint Speech and Gesture Synthesis from Text with Diffusion Forcing">Long-Form Joint Speech and Gesture Synthesis from Text with Diffusion Forcing</span></li><li><span class="dpr-home-dashboard-paper-title" title="RoboMo: Bridging Humanoid Motion Generation and Whole-Body Dynamics via a Motion-Tracker-Guided Differentiable World Model">RoboMo: Bridging Humanoid Motion Generation and Whole-Body Dynamics via a Motion-Tracker-Guided Differentiable World Model</span></li></ul>
+<ul class="dpr-home-dashboard-paper-list"><li><span class="dpr-home-dashboard-paper-title" title="Pair2Scene: Training-Free Composition of Diffusion Priors for Multi-Person Motion Synthesis">Pair2Scene: Training-Free Composition of Diffusion Priors for Multi-Person Motion Synthesis</span></li><li><span class="dpr-home-dashboard-paper-title" title="MotionMontage: Towards Controllable Cinematic Human-Camera Motion Generation">MotionMontage: Towards Controllable Cinematic Human-Camera Motion Generation</span></li><li><span class="dpr-home-dashboard-paper-title" title="MotionEVA: Real-Time Streaming Text-to-Motion Synthesis with Empirical Variational Autoencoders">MotionEVA: Real-Time Streaming Text-to-Motion Synthesis with Empirical Variational Autoencoders</span></li></ul>
   </div>
-  <div class="dpr-home-dashboard-tags"><span class="dpr-home-dashboard-tag">dmg <strong>2</strong></span></div>
+  <div class="dpr-home-dashboard-tags"><span class="dpr-home-dashboard-tag">dmg <strong>6</strong></span></div>
 </section>
 <section class="dpr-home-dashboard-card dpr-home-skim-card">
   <div class="dpr-home-dashboard-header">
@@ -91,12 +91,12 @@
       <span class="dpr-home-dashboard-kicker">今日累计</span>
       <h3 class="dpr-home-dashboard-title">速读推荐</h3>
     </div>
-    <strong class="dpr-home-dashboard-count">5 篇</strong>
+    <strong class="dpr-home-dashboard-count">7 篇</strong>
   </div>
   <div class="dpr-home-dashboard-body">
-<ul class="dpr-home-dashboard-paper-list"><li><span class="dpr-home-dashboard-paper-title" title="Anchor4D: Geodesic-Aware Attention for Video-Driven Mesh Animation">Anchor4D: Geodesic-Aware Attention for Video-Driven Mesh Animation</span></li><li><span class="dpr-home-dashboard-paper-title" title="ENACT: Single-Image Human-Scene Interaction Motion from Language via Foundation-Model Orchestration">ENACT: Single-Image Human-Scene Interaction Motion from Language via Foundation-Model Orchestration</span></li><li><span class="dpr-home-dashboard-paper-title" title="ManyBody: Towards Physics in Body-Aware Text-to-Motion Generation">ManyBody: Towards Physics in Body-Aware Text-to-Motion Generation</span></li></ul>
+<ul class="dpr-home-dashboard-paper-list"><li><span class="dpr-home-dashboard-paper-title" title="RoomActor: Metric Human Motion from a Single Photograph and a Sentence">RoomActor: Metric Human Motion from a Single Photograph and a Sentence</span></li><li><span class="dpr-home-dashboard-paper-title" title="PhysTune: Closed-Loop Physical Alignment of Autoregressive Motion Diffusion">PhysTune: Closed-Loop Physical Alignment of Autoregressive Motion Diffusion</span></li><li><span class="dpr-home-dashboard-paper-title" title="CIRCA: Learning Scene-Grounded Motion Agents for Long-Horizon Human-Object-Scene Interaction">CIRCA: Learning Scene-Grounded Motion Agents for Long-Horizon Human-Object-Scene Interaction</span></li></ul>
   </div>
-  <div class="dpr-home-dashboard-tags"><span class="dpr-home-dashboard-tag">dmg <strong>5</strong></span></div>
+  <div class="dpr-home-dashboard-tags"><span class="dpr-home-dashboard-tag">dmg <strong>7</strong></span></div>
 </section>
 </div>
 

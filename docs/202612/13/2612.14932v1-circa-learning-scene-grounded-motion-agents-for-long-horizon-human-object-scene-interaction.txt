@@ -1,0 +1,1796 @@
+CIRCA: Learning Scene-Grounded Motion Agents for Long-Horizon
+Human-Object-Scene Interaction
+Zipeng Li1 Yifan Wu1 Huaijin Pi1 Zhouyingcheng Liao1,2 Taku Komura1,† Wenjia Wang1,†
+1The University of Hong Kong
+2Miro Dynamics
+User
+Here is a 3D scene of a living room.
+Show how a person spends the rest
+of the day after returning home.
+VLM agent
+Plan & revise
+Activity plan
+Unwind
+Rest
+Resume work
+Next activity
+Write a work plan.
+Motion execution
+State & history
+Activities over time
+1. Drink from bottle.
+2. Lie on sofa.
+3. Rest in armchair.
+4. Write a work plan.
+5. Start working.
+Figure 1. CIRCA generates continuous human–object–scene interaction from a high-level request. Here, a person returns home, rests,
+and resumes work. A VLM maintains a coarse activity plan and selects successive subtasks using scene renderings and execution history.
+The motion executor repeatedly updates body and scene conditions while carrying out each subtask, then returns its outcome to guide the
+VLM’s next decision.
+Abstract
+Generating human motion for a high-level request such as
+“stay home and enjoy a relaxing weekend” requires a vir-
+tual human to choose and carry out activities in a 3D scene.
+The agent determines activities and interaction targets as
+execution progresses. A planner can determine what to do
+and where, but its motion model must interpret local 3D
+geometry and continue from self-generated states that drift
+from recorded training motion. We present CIRCA, a hier-
+archical system with closed-loop subtask planning and mo-
+tion execution. A vision-language agent maintains a coarse
+activity plan and uses current observations and execution
+history to select the next subtask with spatial goals and
+routes. Within each subtask, the motion executor repeatedly
+generates motion from updated body and scene states; the
+subtask outcome then guides the agent’s next decision. A
+motion language model, initialized from a pretrained point-
+cloud language model, reads the subtask, the local scene
+†Corresponding authors.
+point cloud and its own recent motion, and predicts discrete
+codes that a conditioned tokenizer decodes into full-body
+motion. To continue from its own drifted states, the mo-
+tion language model is trained with rollout correction. We
+evaluate all methods on long-horizon tasks in unseen scenes
+under a unified protocol. CIRCA completes more subtasks
+and full episodes than the strongest baseline, with less scene
+penetration.
+1. Introduction
+Enabling virtual humans to carry out everyday activities in
+3D environments is important for virtual and augmented
+reality applications. For example, a user could scan their
+home and ask a virtual human to “stay home and enjoy a
+relaxing weekend” in the resulting 3D environment. The
+virtual human would then choose and carry out a sequence
+of activities, such as picking up a book, reading on a sofa,
+and watching television. In this work, we study this task
+of enabling virtual humans to autonomously plan and ex-
+1
+arXiv:2612.14932v1  [cs.CV]  9 Dec 2026
+
+
+ecute activities in a given raw scanned 3D scene, follow-
+ing high-level user instructions and generating sustained
+human–object–scene interaction.
+This setting presents challenges in both grounding ac-
+tivities and sustaining their execution.
+First, the system
+must ground high-level activities in a raw scanned scene by
+identifying relevant objects and determining where to in-
+teract. Existing scene-conditioned and multimodal motion
+models [9, 10, 23, 25] typically formulate motion gener-
+ation under pre-specified scene and interaction conditions.
+This formulation does not directly address autonomous ac-
+tivity selection and grounding from open-ended requests in
+raw scans. Second, activities unfold through interdepen-
+dent subtasks: each decision must account for what pre-
+ceding execution actually achieved, and each motion must
+continue from the resulting body state. Scene-aware motion
+models [4, 31, 36] provide geometric control for navigation
+and interaction, while HSI-Agent [1] incorporates planning
+context and long-sequence composition. However, scene
+conditioning, temporal composition, and high-level feed-
+back do not by themselves address the mismatch between
+recorded training histories and the self-generated body his-
+tories encountered during successive interactions.
+We present CIRCA, an agentic framework with two cou-
+pled closed loops for sustained human–object–scene in-
+teraction from high-level intent. At the planning level, a
+VLM maintains a coarse activity plan and uses rendered
+scene views and execution history to select the next sub-
+task with spatial goals and routes.
+For example, having
+breakfast involves successive subtasks such as approaching
+a refrigerator, opening its door, and retrieving milk; each
+outcome informs the next decision. At the motion level,
+a scene-aware motion language model (MotionLM) built
+on a pretrained point-cloud language model and a condi-
+tioned decoder repeatedly generate motion from updated
+local geometry, body history, and route and wrist targets.
+This loop supports continuous motion toward the selected
+goals, while subtask completion or failure returns control
+to the VLM. To make motion continuation robust to self-
+generated states, rollout correction trains the MotionLM on
+its own body histories while keeping the tokenizer fixed.
+We evaluate CIRCA on long-horizon interaction tasks in
+unseen scenes from the TRUMANS dataset [10]. CIRCA
+outperforms the strongest baseline in task completion with
+less scene penetration. We also evaluate with goals planned
+by a vision-language model instead of annotated ones, and
+test on held-out LINGO [9] scenes to assess cross-dataset
+generalization. We further examine interaction precision
+and motion quality, evaluate visual goal and route planning,
+and isolate the effects of rollout correction, scene condition-
+ing, and arrival-based subtask switching. We also evaluate
+how the system refines hand–object contact through itera-
+tive visual and geometric feedback.
+To summarize, our contributions are:
+1. We present CIRCA, a framework coupling closed-loop
+subtask planning and motion execution for sustained
+human–object–scene interaction.
+A vision-language
+agent grounds successive subtasks in raw scene render-
+ings and revises its activity plan using execution out-
+comes and interaction history.
+2. We build a scene-aware motion language model on a pre-
+trained point-cloud language model, combining local 3D
+geometry with task conditions and recent body history to
+predict motion codes. A conditioned decoder translates
+these codes into full-body motion with route and wrist-
+target guidance for human–object–scene interaction.
+3. We introduce rollout correction for the MotionLM, train-
+ing it to continue from its own generated body histories
+while keeping the tokenizer fixed. This improves the
+completion of successive interactions and long-horizon
+tasks.
+2. Related Work
+Human–object–scene motion synthesis. Early work stud-
+ies scene-constrained pose estimation [5], sitting [6], and
+language-driven interaction [26]. DIMOS [35] and Sitcom-
+Crafter [3] compose locomotion and interaction modules.
+TRUMANS [10] uses local occupancy and action goals;
+LINGO [9] adds language and stage scheduling, while
+TeSMo [32] and SceMoS [4] integrate navigation planning.
+HOSIG [31] addresses object carrying, and InfBaGel [36]
+updates scene occupancy during generation. SceneMI [7],
+DeSeG [12], and Dyn-HSI [24] study in-betweening, multi-
+stage interaction, and dynamic scenes. Physics-based meth-
+ods [17, 21, 22, 30] support closed-loop interaction in sim-
+ulation. For token-based generation, T2M-GPT [33] and
+MotionGPT [8] autoregressively predict quantized motion,
+while HSI-GPT [23] and HSI-GPT-2 [25] incorporate point-
+cloud inputs, mainly for single scene interactions.
+Agent-based interaction planning. Motion-Agent [27]
+decomposes
+descriptions
+into
+motion-model
+calls;
+CoMA [20] revises motion through VLM feedback
+on renderings and text.
+Neither uses scene geome-
+try.
+InteractAgent [34] uses execution renderings and
+planning–execution histories to continue, redo, or re-
+plan with a frozen motion executor.
+FantasyHSI [15]
+reconstructs 3D motion from videos conditioned on
+human–scene renderings and uses a critic to backtrack
+and revise plans.
+ZeroHSI [11] reconstructs interactions
+from generated videos. World2HOSI [13] converts activity
+scripts into motion-expert conditions and maintains scene
+state across stages.
+CIRCA couples execution-informed
+planning with a MotionLM trained on self-generated body
+histories and conditioned on local point clouds, metric
+routes, and wrist targets.
+Training on self-generated states. Teacher forcing condi-
+2
+
+
+tions sequence prediction on ground-truth prefixes during
+training, creating a distribution mismatch when inference
+uses model-generated prefixes. Scheduled sampling [2] ad-
+dresses this exposure bias by introducing generated tokens
+during training. In imitation learning, DAgger [19] collects
+policy-visited states and obtains expert action labels. Our
+rollout correction addresses the corresponding mismatch in
+body histories: it trains the MotionLM on self-generated
+body states with supervision derived from source record-
+ings. This is compatible with teacher forcing over target
+motion tokens; model parameters remain fixed at inference.
+3. Method
+CIRCA couples VLM subtask planning with closed-loop
+motion execution (Fig. 2). The planner maintains a coarse
+activity plan and selects each subtask from scene obser-
+vations and execution history.
+The scene-aware motion
+language model (MotionLM) and conditioned decoder re-
+peatedly generate motion from updated local geometry and
+body history under route and wrist-target guidance. Each
+subtask outcome informs the VLM’s next decision; rollout
+correction trains motion continuation from self-generated
+histories with the tokenizer fixed.
+3.1. Problem Formulation
+Given a 3D scene S, a high-level instruction I, and an initial
+body history h0, our goal is to generate a continuous mo-
+tion sequence X = (x1, . . . , xT ) that realizes the instruc-
+tion through human–object–scene interactions. The scene
+provides the geometry and initial arrangement of furniture
+and objects; the instruction leaves the specific activities and
+targets to be determined during execution.
+At decision step k, the planner maintains a coarse ac-
+tivity plan Pk and an interaction history Hk. This history
+records executed subtasks, their outcomes, and resulting
+state changes, including failures. Each activity comprises
+subtasks selected progressively; τk denotes the subtask se-
+lected at decision step k. Each subtask specifies an action
+description and spatial conditions: a pelvis route for walk-
+ing, a pelvis position and heading for sitting or standing up,
+or a wrist target for hand interactions.
+We represent motion as a sequence of SMPL-X [18]
+body poses. Following MotionStreamer [29], each frame
+encodes root motion and body-joint positions, velocities,
+and rotations. Recent frames form the body history ht for
+motion continuation; Hk records interaction outcomes for
+planning.
+3.2. Closed-Loop Subtask Planning
+The VLM planner observes Ok: top-down and egocentric
+renderings of the current raw scene mesh, together with
+the person’s position and heading. It uses these images di-
+rectly for scene understanding and target localization, with-
+out object detection, segmentation, bounding boxes, seman-
+tic inventories, or predefined interaction points.
+We use
+gpt-6-astra [16]; the prompt and output format are
+provided in the supplementary material.
+Activity plans and next-subtask selection. The VLM ini-
+tializes a coarse activity plan P0 from the instruction and
+observation, such as having breakfast followed by work. At
+each decision step, it revisits this plan using the current ob-
+servation Ok and accumulated interaction history Hk:
+(Pk+1, τk) = π
+(︁
+I, Ok, Hk, Pk
+)︁
+,
+(1)
+where Pk+1 is the revised activity plan and τk is the next
+execution subtask.
+Top-down views guide target selec-
+tion, navigation waypoints, and facing directions; egocen-
+tric views locate interaction points. A provisional short-
+term subtask sequence provides look-ahead context for mo-
+tion transitions, but the next subtask is confirmed or revised
+after execution feedback.
+Pixel-to-3D goal mapping. We render the top-down view
+with an orthographic camera at a fixed pixel-to-meter scale,
+allowing predicted waypoints to be mapped to horizontal
+scene coordinates. Egocentric renderings are primarily used
+to inspect movable rigid objects, hinged parts (e.g., doors),
+and sliding parts (e.g., drawers). The VLM selects a target
+interaction pixel in these views. Camera parameters define
+a ray through this pixel; its intersection with the mesh gives
+the 3D interaction target. These spatial goals accompany
+the subtask action defined in Sec. 3.1.
+Replanning after subtask execution. After each subtask
+completes or times out, its outcome and updated body,
+scene, and object states update Hk to Hk+1, including
+failed attempts. The VLM uses this history and current ob-
+servations to select the next subtask, retry a failure, or revise
+the activity plan. The executor checks subtask completion;
+the VLM decides when to advance to another activity or end
+the overall instruction (Done? in Fig. 2(a)).
+3.3. Conditioned Motion Tokenizer
+The MotionLM predicts discrete codes, while the planner
+and executor specify continuous routes and interaction tar-
+gets. Our tokenizer connects these representations by mak-
+ing motion encoding and decoding conditional on the spa-
+tial requirements of execution. This gives the decoder ex-
+plicit guidance on where the body should move and where
+the hands should reach, alongside the predicted motion
+codes. A motion VQ-VAE [8] compresses a motion seg-
+ment, including its body movement and spatial trajectory,
+into discrete codes. We provide the route and wrist targets
+explicitly to both its encoder and decoder, giving spatial
+control a direct path into motion reconstruction.
+Conditional encoding and decoding. For a motion win-
+dow of H frames, an encoder E and quantizer Q produce
+3
+
+
+(a) VLM Planning
+Instruction
+Stay home and enjoy a relaxing weekend.
+VLM Planner
+Context
+Breakfast → leisure & rest
+→ evening → sleep
+Previously: breakfast, seated leisure.
+Currently: seated; sofa available.
+Next-step reasoning
+Rest on the sofa to unwind.
+Done?
+Stop
+Task & spatial goals
+Task: walk to the sofa
+and lie down.
+Goals: pelvis route · wrist target
+Done: lying on the sofa.
+Execution feedback
+Current scene
+(b) Conditioned Tokenizer
+Conditioned
+Encoder
+Codebook
+Conditioned
+Decoder
+Pelvis route
+Wrist target
+Body history
+(c) Rollout Correction Training
+Supervision tokens
+Conditioned
+Encoder
+Scene-aware
+MotionLM
+Reference
+continuation
+Rollout
+history
+(d) Closed-Loop Motion Execution
+Local scene
+Scene
+Encoder
+Scene-aware
+MotionLM
+Conditioned
+Decoder
+Generated motion
+Body history
+Update
+Executor
+Task & spatial goals
+Figure 2. Overview of CIRCA. (a) The VLM selects successive subtasks and spatial goals using a coarse activity plan, scene images,
+and execution history. (b) The tokenizer encodes and decodes motion conditioned on pelvis routes, wrist targets, and body history. (c)
+Rollout correction trains only the MotionLM on self-generated histories with reference continuations encoded by the frozen tokenizer. (d)
+The motion loop updates local geometry, task conditions, and body history; each subtask outcome feeds back to the VLM. Flames and
+snowflakes denote trainable and frozen modules. All parameters remain fixed at inference.
+codes z, which a decoder D maps back to motion:
+z = Q
+(︁
+E(xt+1:t+H; ct)
+)︁
+,
+ˆxt+1:t+H = D(z; ct).
+(2)
+The condition ct comprises the pelvis route, wrist targets, a
+short body history preceding the window, and body shape.
+The encoder learns codes under these spatial requirements,
+and the decoder responds directly to them; history and body
+shape specify the starting motion and person’s geometry.
+We inject these conditions into each layer of the encoder
+and decoder through feature-wise scaling and shifting.
+Spatial conditions. The pelvis route specifies horizontal
+displacement and heading changes over time. Wrist condi-
+tions specify each hand’s target in the body frame, together
+with target availability and planned contact-phase indica-
+tors.
+During tokenizer training, the phase indicators are
+derived from the contact frames of the recorded interac-
+tions. At inference, the executor constructs them from the
+hand subtask’s planned contact time and the elapsed execu-
+tion time. The decoder jointly generates pelvis motion and
+the remaining body joints under these conditions. Training
+routes are constructed with the same route generator used
+during execution, with timing fitted to each recording, so
+the tokenizer learns with the form of spatial guidance it will
+receive at test time.
+Counterfactual conditioning. In reconstruction training,
+codes and conditions describe the same recorded motion,
+so reconstruction alone does not require the decoder to re-
+spond to changes in the conditions. We therefore keep a
+recording’s codes fixed and modify its route or wrist targets:
+ˆx′
+t+1:t+H = D(z; c′
+t),
+(3)
+where c′
+t changes the route speed or turning, or shifts a
+wrist target. We train the decoded pelvis or wrist to follow
+the modified condition, together with pose and foot-contact
+constraints that regularize the movement and penalize foot
+sliding. For example, shifting a wrist target while retaining
+the codes trains the decoder to adjust the reach to the new
+location.
+Reconstruction and temporal continuity. We train the to-
+kenizer with motion reconstruction and quantization objec-
+tives alongside the counterfactual constraints. Training uses
+pairs of overlapping windows, with losses on joint positions
+and velocities around the boundary where their executed
+portions are joined. We gradually replace the second win-
+dow’s recorded history with motion decoded from the first,
+training continuation from a generated starting state.
+Once trained, the tokenizer remains fixed during Mo-
+tionLM training and rollout correction.
+3.4. Scene-Aware Motion Language Model
+We build our MotionLM on a pretrained language backbone
+with a point-cloud encoder [14], conditioning motion gener-
+ation on local scene geometry and task context. We extend
+its vocabulary with the discrete motion codes defined by the
+tokenizer in Sec. 3.3. The resulting model predicts subse-
+quent motion from three inputs: the local scene, recent body
+history, and task context.
+4
+
+
+Scene conditioning. Spatial goals specify where an inter-
+action should take place, while local scene geometry de-
+scribes the surrounding surfaces that the body must inter-
+act with. At each step, a body-centered point cloud from
+the updated scene captures changes in object positions and
+articulated-part configurations.
+A pretrained Sonata [28]
+encoder maps the points into geometric features, which a
+learned projector converts into scene tokens.
+Body history. The recent history ht provides the body’s
+current posture, motion, and position relative to the local
+scene. A learned linear projection maps each frame’s con-
+tinuous body features to an input token.
+Task conditioning. The task prompt describes the current
+action together with its spatial goal, expressed in body-
+relative coordinates aligned with the current heading. For
+walking, it includes samples of the planned route. Elapsed
+time, the provisional next subtask, and hand-held object
+states describe execution progress.
+These conditions are
+represented as text tokens and combined with the scene and
+body-history tokens as input to the MotionLM.
+Motion prediction and training. Given the combined in-
+put ut, the model autoregressively predicts the motion
+codes for the next segment. For supervised training, we
+encode the recorded continuation with the conditioned to-
+kenizer, using the corresponding planned route and wrist
+targets to obtain reference codes z∗= (z∗
+1, . . . , z∗
+M). We
+minimize the token cross-entropy,
+LCE = −
+M
+∑︂
+i=1
+log pθ
+(︁
+z∗
+i | z∗
+<i, ut
+)︁
+,
+(4)
+averaged over training windows.
+We fine-tune the language model and input projection
+layers while keeping the point-cloud encoder and tokenizer
+fixed.
+3.5. Closed-Loop Motion Execution
+At each prediction step, the executor updates the task
+prompt, local scene crop, and body history from the gener-
+ated state. The MotionLM and conditioned decoder gener-
+ate a segment; an initial portion is executed before the next
+prediction. At each subtask’s start, the executor constructs
+a pelvis route using the current body position, heading, and
+velocity together with the planned spatial conditions. The
+decoder receives route and wrist-target conditions for its
+prediction window, using the provisional next subtask for
+look-ahead when the window crosses a boundary.
+Targeted interactions complete when the generated body
+meets the position and pose requirements (Sec. 4.1); walk-
+ing and pose holding follow their specified durations. Com-
+pletion or timeout returns the outcome to the VLM to con-
+firm the next subtask or revise the plan. The executor up-
+dates object poses and articulated-part states through hand–
+object attachment and release and hand-driven part mo-
+tion. Each confirmed subtask continues from the generated
+body state and updated scene; provisional motion beyond
+a boundary is regenerated if the plan changes. Generation
+stops when the VLM judges the overall instruction complete
+or the total generation budget is exhausted.
+Hand grasp refinement. With the wrist and body fixed,
+a VLM agent refines finger joint angles from multi-view
+hand–object renderings and geometric feedback on contact,
+penetration, and joint limits. Local joint probes guide its
+updates, and the agent decides when to stop. Interpolation
+in a hand VAE’s latent space produces smooth transitions
+to the refined grasp. Implementation details and evaluations
+are provided in the supplementary material.
+3.6. Rollout Correction Training
+Training on recorded histories and executing from gener-
+ated histories expose the MotionLM to different starting
+states. For example, sitting begins from the position, head-
+ing, and pose reached by the model’s own walk, which
+may differ from the recorded approach.
+Rollout correc-
+tion trains subsequent motion prediction on these encoun-
+tered states, addressing the changes in starting conditions
+that arise across a task sequence.
+Rollout collection. Following the data aggregation princi-
+ple of DAgger [19], we run the current MotionLM on task
+sequences corresponding to the source training recordings,
+using the execution loop in Sec. 3.5. At each prediction
+step, we save the body history, task prompt, and local scene
+features as the model input ut defined in Sec. 3.4. These
+collected inputs form the training input branch in Fig. 2.
+Reference supervision. For each collected input, we
+match the generated body’s progress to a corresponding
+stage of the same subtask in the source recording. Sitting
+and standing up use pelvis height to identify the stage; hand
+approaches use the wrist’s distance to the interaction target.
+The subsequent recorded motion provides a reference con-
+tinuation. Where route guidance is available, we replace the
+reference segment’s horizontal pelvis-motion and heading
+channels with those of the executor’s current route, while
+retaining the remaining recorded motion features, to obtain
+˜xref
+t . The conditioned tokenizer then encodes this reference
+segment using the generated body history, current route and
+wrist targets, and body shape as conditions:
+z∗
+t = Q
+(︁
+E
+(︁˜xref
+t ; croll
+t
+)︁)︁
+,
+(5)
+where croll
+t
+denotes these conditions. The resulting training
+pair (ut, z∗
+t ) combines the collected scene, task, and gen-
+erated history as input with reference continuation codes as
+supervision.
+Mixed training. We combine the rollout samples Droll
+with the original recorded samples Drec and fine-tune
+the MotionLM using the token prediction objective from
+5
+
+
+Evaluation setting
+Method
+Success (%) ↑
+Goal accuracy
+Collision
+Skate ↓
+FID ↓
+Episode
+Subtask
+Sit
+Stand
+Pick
+Place
+Part
+(%) ↑
+(%) ↓
+Test-120
+Annotated goals
+Recorded motion
+93.3
+95.9
+100.0
+94.7
+93.1
+90.7
+100.0
+97.8
+1.3
+0.164
+0.00
+TRUMANS [10]
+81.7
+88.5
+82.9
+63.2
+96.6
+96.3
+100.0
+95.9
+18.0
+0.194
+3.90
+LINGO [9]
+23.3
+33.5
+57.9
+18.4
+22.4
+16.7
+39.5
+61.3
+26.2
+0.179
+4.08
+SceMoS [4]
+6.7
+16.0
+10.5
+5.3
+22.4
+5.6
+39.5
+59.5
+41.0
+0.140
+8.22
+CLoSD [21]
+9.2
+19.3
+6.6
+0.0
+32.8
+25.9
+32.6
+45.7
+61.8
+0.246
+17.49
+InteractAgent [34]
+0.0
+1.9
+0.0
+0.0
+0.0
+0.0
+11.6
+12.6
+37.9
+0.078
+31.26
+Ours
+86.7
+92.6
+84.2
+84.2
+100.0
+96.3
+100.0
+97.0
+10.5
+0.187
+3.79
+Transfer-237
+Annotated goals
+TRUMANS [10]
+64.6
+64.0
+39.7
+39.5
+100.0
+98.2
+–
+85.8
+22.3
+0.062
+–
+LINGO [9]
+13.1
+15.0
+19.1
+16.0
+8.5
+14.3
+–
+58.3
+33.5
+0.040
+–
+Ours
+94.1
+95.4
+91.2
+96.3
+98.9
+98.2
+–
+98.6
+19.8
+0.120
+–
+Transfer-237
+VLM-planned goals
+TRUMANS [10]
+73.0
+73.0
+56.6
+55.6
+97.9
+96.4
+–
+90.7
+31.5
+0.072
+–
+LINGO [9]
+22.4
+25.1
+33.1
+18.5
+18.1
+26.8
+–
+64.3
+38.4
+0.043
+–
+Ours
+96.2
+97.3
+93.4
+98.8
+100.0
+100.0
+–
+99.7
+26.6
+0.149
+–
+Table 1. Task execution on Test-120 and Transfer-237 with annotated or VLM-planned goals. CIRCA outperforms the compared methods
+in episode and subtask success while achieving lower collision rates across all three settings. Bold indicates the best result among compared
+methods within each setting.
+Sec. 3.4:
+LRC = (1 −λ)LCE(Drec) + λLCE(Droll),
+(6)
+where LCE(D) averages the loss in Eq. (4) over dataset D,
+and λ controls the share of rollout samples. Recorded sam-
+ples retain the demonstrated motion repertoire; rollout sam-
+ples train continuation from states encountered during exe-
+cution. The tokenizer remains fixed during this update.
+4. Experiments
+4.1. Datasets and Metrics
+Datasets. We train on 620 recordings from the TRUMANS
+dataset [10] and evaluate on two benchmarks: Test-120,
+comprising 120 episodes from held-out TRUMANS scenes,
+and Transfer-237, comprising 237 episodes from 19 scenes
+of the LINGO dataset [9] for cross-dataset evaluation. We
+partition the TRUMANS dataset by scene family, keep-
+ing variants of the same room in the same split.
+Each
+episode contains a sequence of subtasks, covering walking,
+sitting down, standing up, picking up and placing objects,
+and, in Test-120, operating articulated parts such as doors
+and drawers. All retrained methods use the same training
+split, and Transfer-237 is evaluated without training on the
+LINGO dataset.
+Task performance. We report Episode success, the per-
+centage of episodes in which all subtasks are completed,
+and Subtask success, the percentage of successful goal-
+directed interaction subtasks, both overall and by action
+type. Sitting and standing up are judged by pelvis posi-
+tion, body heading, and pose; hand interactions are judged
+by wrist proximity to the target. Goal accuracy measures
+the percentage of goal-directed subtasks whose minimum
+pelvis- or wrist-to-target distance falls within a prescribed
+spatial tolerance.
+To assess geometric precision, we ad-
+Figure 3. Qualitative comparison on VLM-planned tasks. CIRCA
+completes successive interactions and follows a more direct return
+path. Orange curves and arrows show return trajectories and travel
+directions in (b).
+ditionally report minimum pelvis-to-target distance and fi-
+nal heading error for sitting and standing up, and minimum
+wrist-to-object-surface distance for hand interactions.
+Motion quality. Collision is the percentage of executed
+subtasks in which body penetration into the scene exceeds a
+prescribed tolerance, excluding permitted seated and hand-
+target contacts. Skate measures the fraction of frames with
+foot sliding near the floor. FID measures the distributional
+distance between generated and recorded motion features,
+using a motion encoder trained contrastively on the TRU-
+MANS training split. All methods are evaluated with the
+same metrics; detailed success criteria and metric settings
+are provided in the supplementary material.
+4.2. Comparison with Existing Methods
+Compared methods. We compare CIRCA with scene-
+conditioned
+motion
+generators
+TRUMANS
+[10],
+LINGO [9], and SceMoS [4], the physics-based con-
+6
+
+
+Sit
+Stand
+Hand
+Method
+Dist. Head. Dist. Head.
+Pick
+Place
+Part
+(cm)
+(deg)
+(cm)
+(deg)
+(cm)
+(cm)
+(cm)
+TRUMANS [10]
+5.9
+28.9
+4.5
+41.4
+7.5
+6.3
+7.9
+LINGO [9]
+17.6
+42.6
+24.3
+67.6
+54.3
+44.4
+31.8
+SceMoS [4]
+26.2
+16.8
+13.5
+2.0
+41.2
+48.6
+27.2
+CLoSD [21]
+26.5
+56.1
+14.5
+35.1
+23.4
+21.4
+19.2
+Ours
+13.5
+25.9
+9.7
+23.3
+4.3
+4.9
+6.7
+Table 2. Goal precision on Test-120 with annotated goals. CIRCA
+achieves the smallest wrist-to-object distances across picking,
+placing, and articulated-part interactions. Lower is better for all
+metrics.
+troller CLoSD [21], and the language-agent framework
+InteractAgent [34]. TRUMANS, LINGO, and SceMoS are
+retrained on our training split; CLoSD and the Motion-
+Agent executor of InteractAgent use released weights. We
+adapt TRUMANS, LINGO, and CLoSD to execute the
+supplied subtask goals and routes. For SceMoS, the execu-
+tor provides the horizontal pelvis trajectory and heading,
+while the model generates pelvis height and body pose.
+Our InteractAgent reproduction uses InteractAgent’s own
+planner and reflection procedure, with GPT-6-astra [16]
+replacing GPT-4o. Its planner receives scene images and
+task text and generates its own action plan; it does not use
+CIRCA’s planner or receive the supplied coordinate targets
+and routes. On Test-120, all methods are evaluated against
+annotated goals; on Transfer-237, we compare TRUMANS,
+LINGO, and CIRCA with both annotated and shared VLM-
+planned goals. For the planned condition, task instructions
+are augmented with target descriptions generated from the
+annotations. These comparisons evaluate motion execution
+under the specified task sequences and goal conditions.
+Baseline adaptations and model configurations are detailed
+in the supplementary material.
+Task execution. Table 1 shows that CIRCA achieves the
+highest episode and subtask success on Test-120. It com-
+pletes 86.7% of episodes and 92.6% of interaction sub-
+tasks, compared with 81.7% and 88.5% for TRUMANS,
+the strongest baseline on these metrics. The improvement
+is particularly pronounced for standing up, where success
+increases from 63.2% to 84.2%, alongside strong perfor-
+mance in picking, placing, and articulated-part interactions.
+CIRCA also reduces the collision rate from 18.0% to 10.5%
+and achieves the lowest FID among the compared methods.
+Interaction precision. CIRCA achieves the smallest wrist-
+to-object-surface distances across picking, placing, and
+articulated-part interactions (Table 2). For picking, the dis-
+tance decreases from 7.5 cm with TRUMANS to 4.3 cm
+with CIRCA.
+Cross-dataset generalization. On Transfer-237, CIRCA
+retains strong task execution performance without training
+on the LINGO dataset. With annotated goals, it achieves
+94.1% episode success and 95.4% subtask success, com-
+Planning
+Target
+Facing
+Approach
+Clearance
+method
+(%) ↑
+(%) ↑
+(%) ↑
+(cm) ↑
+Deterministic
+38.0
+3.4
+28.8
+24.3
+Annotations
+85.0
+66.1
+67.8
+29.7
+Images + Annotations
+100.0
+100.0
+89.8
+30.1
+Images (ours)
+96.0
+81.4
+83.1
+32.1
+Table 3. Comparison of planning methods with different scene in-
+puts. Our VLM planner achieves strong performance using scene
+images without additional annotations.
+pared with 64.6% and 64.0% for TRUMANS. The gains
+are especially clear for sitting and standing up, while pick-
+ing and placing remain highly successful. CIRCA also has
+the lowest collision rate among the compared methods in
+this setting. With shared VLM-planned goals, CIRCA com-
+pletes 96.2% of episodes and 97.3% of subtasks, measured
+against the supplied plans, compared with 73.0% on both
+metrics for TRUMANS.
+Qualitative comparison. Figure 3 compares CIRCA,
+TRUMANS, and LINGO on multi-step tasks with VLM-
+planned goals and routes. In (a), CIRCA proceeds from
+cabinet interaction through sitting to standing up, whereas
+TRUMANS completes sitting but fails to stand up after-
+ward. In (b), CIRCA follows a more direct return path af-
+ter standing up, whereas TRUMANS backtracks before ap-
+proaching the counter. Case (c) links book pickup, carrying,
+and placement with subsequent sitting.
+4.3. Planning from Instructions
+Target selection and route planning. We evaluate the
+VLM’s ability to translate a specified interaction into a spa-
+tial target and an approach route on 100 sitting and plac-
+ing tasks.
+The instructions identify targets through ap-
+pearance, orientation, and spatial relationships.
+Table 3
+compares nearest-category selection with A* routing (De-
+terministic) against three input configurations of the same
+VLM: object annotations and a numeric map (Annotations),
+those inputs plus scene images (Images + Annotations), and
+scene images without the additional annotations (Images
+(ours)). The VLM configurations share task instructions
+and current-state inputs. Target measures correct target se-
+lection; Facing and Approach additionally require an appro-
+priate facing or approach direction for sitting. Clearance
+measures the mean route-to-obstacle distance. Evaluation
+details are provided in the supplementary material.
+Effect of scene inputs. With scene images, the planner
+achieves 96% target accuracy, compared with 85% using
+annotations alone and 38% for nearest-category selection.
+The benefit extends to how the person approaches the se-
+lected object: facing and approach scores both improve
+by 15.3 percentage points over annotations alone, and the
+planned routes leave more space around obstacles. Adding
+images to the annotation-based input further raises target
+accuracy from 85% to 100%.
+7
+
+
+Figure 4. Motion execution from a complete instruction. The
+VLM-generated subtasks and routes guide a sequence of interac-
+tions in the scene.
+Evaluation
+setting
+Method
+Episode
+Subtask
+Progress
+Walk→Sit
+Sit→Stand
+(%) ↑
+(%) ↑
+(%) ↑
+(%) ↑
+(%) ↑
+Test-120
+w/o RC
+58.3
+72.9
+64.6
+42.5
+34.2
+w/ RC
+85.0
+91.1
+90.3
+84.9
+76.3
+Transfer-237
+w/o RC
+75.1
+74.1
+77.6
+60.2
+48.1
+w/ RC
+94.1
+95.4
+94.3
+90.2
+96.3
+Table 4. Effect of rollout correction (RC) on long-horizon task
+execution. RC improves task success and enables successful exe-
+cution over longer task sequences on both datasets.
+Figure 4 illustrates motion execution guided by VLM-
+generated subtasks and routes.
+4.4. Ablation Studies
+Rollout correction. Table 4 compares the MotionLM be-
+fore and after rollout correction on both datasets, using an-
+notated tasks and the same executor. Episode success in-
+creases from 58.3% to 85.0% on Test-120 and from 75.1%
+to 94.1% on Transfer-237, showing that improved subtask
+performance translates into more completed interaction se-
+quences. The gains are particularly clear when one inter-
+action follows another: walking-to-sitting success on Test-
+120 rises from 42.5% to 84.9%, and standing up improves
+on both datasets. We also report Progress, the fraction of
+target subtasks completed before the first failure, averaged
+over episodes.
+On the evaluated subsets of Test-120 and Transfer-
+237, rollout correction maintains higher cumulative success
+through later subtasks and exceeds TRUMANS at the final
+step (Figure 5).
+Scene conditioning. Table 5 compares models trained and
+evaluated with and without local point-cloud features on
+Test-120, using annotated tasks and the same executor. With
+point-cloud conditioning, surface distance decreases from
+0.85 cm to 0.21 cm for sitting and from 9.37 cm to 6.94 cm
+for part manipulation. Placing shows the same trend, while
+picking remains nearly unchanged.
+1
+2
+3
+4
+5
+6
+7
+8
+Subtask index
+70
+80
+90
+100
+Cumulative success (%)
+(a) Test-120
+1
+2
+3
+4
+5
+6
+7
+8
+Subtask index
+40
+60
+80
+100
+(b) Transfer-237
+TRUMANS
+Ours w/o RC
+Ours
+Figure 5. Cumulative success on subsets of Test-120 (55 episodes)
+and Transfer-237 (30 episodes), measured as the percentage of
+episodes completing all target subtasks through each step. Roll-
+out correction maintains higher cumulative success as execution
+progresses.
+Method
+Surface distance (cm) ↓
+Sit
+Pick
+Place
+Part
+w/o point cloud
+0.85
+2.16
+3.34
+9.37
+w/ point cloud
+0.21
+2.20
+2.84
+6.94
+Table 5. Scene conditioning ablation on Test-120 with annotated
+tasks and the same executor. The point-cloud row averages three
+seeds.
+Additional evaluations. The supplementary material pro-
+vides detailed comparisons of arrival-based and timed sub-
+task switching, together with the setup, quantitative results,
+and visual examples for hand grasp refinement.
+5. Conclusion
+We presented CIRCA, a hierarchical system that com-
+bines VLM planning with scene-aware motion generation
+for continuous human–object–scene interaction. The VLM
+uses execution outcomes and interaction history to select
+successive subtasks and revise its activity plan. The con-
+ditioned tokenizer incorporates route and wrist-target guid-
+ance, while the motion generator continues from the gen-
+erated body state across subtasks.
+During training, roll-
+out correction teaches the MotionLM to continue from self-
+generated histories; all model parameters remain fixed dur-
+ing inference.
+Experiments on TRUMANS and LINGO
+demonstrate improved task completion, while the scene-
+conditioning ablation shows closer alignment between gen-
+erated motion and nearby scene surfaces. Integrated hand
+refinement further uses visual and geometric feedback to re-
+fine hand–object contact. Together, these components sup-
+port sustained interaction through feedback-driven subtask
+planning, continuation from generated states, and adapta-
+tion to scene geometry.
+8
+
+
+LLM Usage Statement
+GPT-6-astra is used for visual task planning and hand grasp
+refinement, as well as in our InteractAgent reproduction. It
+also generates target descriptions for the planned-goal eval-
+uation, as described in Sec. 4.2.
+Throughout the research and manuscript preparation,
+LLM assistants, including Codex and DeepSeek, supported
+discussions of method and experiment design, code imple-
+mentation and debugging, experiment management and re-
+sult analysis, literature search and reference checking, and
+drafting and editing the manuscript. The authors take re-
+sponsibility for the methods, results, references, and final
+presentation.
+References
+[1] Anonymous authors. HSI-Agent: Bridging motion dynam-
+ics and scene semantics for unified human-scene interaction
+generation and understanding. Manuscript under review at
+ICLR 2027, n.d.
+[2] Samy Bengio, Oriol Vinyals, Navdeep Jaitly, and Noam
+Shazeer. Scheduled sampling for sequence prediction with
+recurrent neural networks. In Advances in Neural Informa-
+tion Processing Systems, 2015.
+[3] Jianqi Chen, Panwen Hu, Xiaojun Chang, Zhenwei Shi,
+Michael Kampffmeyer, and Xiaodan Liang. Sitcom-crafter:
+A plot-driven human motion generation system in 3d scenes.
+In International Conference on Learning Representations
+(ICLR), pages 89337–89370, 2025. arXiv:2410.10790.
+[4] Anindita Ghosh, Vladislav Golyanik, Taku Komura, Philipp
+Slusallek, Christian Theobalt, and Rishabh Dabral. Scemos:
+Scene-aware 3d human motion synthesis by planning with
+geometry-grounded tokens. In Proceedings of the IEEE/CVF
+Conference on Computer Vision and Pattern Recognition
+(CVPR), pages 16443–16453, 2026.
+[5] Mohamed Hassan, Vasileios Choutas, Dimitrios Tzionas,
+and Michael J. Black. Resolving 3d human pose ambiguities
+with 3d scene constraints. In Proceedings of the IEEE/CVF
+International Conference on Computer Vision (ICCV), 2019.
+[6] Mohamed Hassan, Duygu Ceylan, Ruben Villegas, Jun
+Saito, Jimei Yang, Yi Zhou, and Michael J. Black. Stochas-
+tic scene-aware motion prediction.
+In Proceedings of the
+IEEE/CVF International Conference on Computer Vision
+(ICCV), pages 11374–11384, 2021.
+[7] Inwoo Hwang, Bing Zhou, Young Min Kim, Jian Wang, and
+Chuan Guo. SceneMI: Motion in-betweening for modeling
+human-scene interaction. In Proceedings of the IEEE/CVF
+International Conference on Computer Vision (ICCV), pages
+6034–6045, 2025.
+[8] Biao Jiang, Xin Chen, Wen Liu, Jingyi Yu, Gang Yu, and Tao
+Chen. MotionGPT: Human motion as a foreign language. In
+Advances in Neural Information Processing Systems, pages
+20067–20079, 2023. arXiv:2306.14795.
+[9] Nan Jiang, Zimo He, Zi Wang, Hongjie Li, Yixin Chen,
+Siyuan Huang, and Yixin Zhu. Autonomous character-scene
+interaction synthesis from text instruction. In SIGGRAPH
+Asia 2024 Conference Papers (SA Conference Papers ’24),
+Tokyo, Japan, 2024. ACM. arXiv:2410.03187.
+[10] Nan Jiang, Zhiyuan Zhang, Hongjie Li, Xiaoxuan Ma, Zan
+Wang, Yixin Chen, Tengyu Liu, Yixin Zhu, and Siyuan
+Huang. Scaling up dynamic human-scene interaction mod-
+eling. In Proceedings of the IEEE/CVF Conference on Com-
+puter Vision and Pattern Recognition (CVPR), pages 1737–
+1747, 2024.
+[11] Hongjie Li, Hong-Xing Yu, Jiaman Li, and Jiajun Wu. Ze-
+roHSI: Zero-shot 4D human-scene interaction by video gen-
+eration. arXiv preprint arXiv:2412.18600, 2024.
+[12] Jiakun Li, Zhe Li, Wenqiang Wu, Zheng Chang, Mingqi
+Gao, Jinyu Yang, and Feng Zheng.
+DeSeG: Decou-
+pling semantic intent and geometric constraints for phys-
+ically plausible human-scene interaction.
+arXiv preprint
+arXiv:2607.05787, 2026.
+[13] Jiushu Li, Haoran Wang, Yumeng Liu, Zhiyang Dou, Yuan
+Liu, Yuexin Ma, and Cheng Lin.
+World2HOSI: A multi-
+expert harness for long-horizon human-object-scene interac-
+tion generation. arXiv preprint arXiv:2610.27725, 2026.
+[14] Yongsen Mao, Junhao Zhong, Chuan Fang, Jia Zheng, Rui
+Tang, Hao Zhu, Ping Tan, and Zihan Zhou.
+SpatialLM:
+Training large language models for structured indoor model-
+ing. In Advances in Neural Information Processing Systems,
+pages 45165–45195, 2025. arXiv:2506.07491.
+[15] Lingzhou Mu, Qiang Wang, Fan Jiang, Mengchao Wang,
+Yaqi Fan, Mu Xu, and Kai Zhang.
+FantasyHSI: Video-
+generation-centric 4d human synthesis in any scene through
+a graph-based multi-agent framework.
+In Proceedings of
+the AAAI Conference on Artificial Intelligence, pages 8116–
+8124, 2026. arXiv:2509.01232.
+[16] OpenAI.
+GPT-6 Astra.
+https://developers.
+openai.com/api/docs/models/gpt-6-astra,
+2026. Accessed: November 17, 2026.
+[17] Liang Pan, Zeshi Yang, Zhiyang Dou, Wenjia Wang, Buzhen
+Huang, Bo Dai, Taku Komura, and Jingbo Wang.
+To-
+kenHSI: Unified synthesis of physical human-scene inter-
+actions through task tokenization.
+In Proceedings of the
+IEEE/CVF Conference on Computer Vision and Pattern
+Recognition (CVPR), pages 5379–5391, 2025.
+[18] Georgios Pavlakos, Vasileios Choutas, Nima Ghorbani,
+Timo Bolkart, Ahmed A. A. Osman, Dimitrios Tzionas,
+and Michael J. Black. Expressive body capture: 3d hands,
+face, and body from a single image.
+In Proceedings of
+the IEEE/CVF Conference on Computer Vision and Pattern
+Recognition (CVPR), 2019.
+[19] Stephane Ross, Geoffrey Gordon, and Drew Bagnell. A re-
+duction of imitation learning and structured prediction to no-
+regret online learning. In Proceedings of the Fourteenth In-
+ternational Conference on Artificial Intelligence and Statis-
+tics, pages 627–635, 2011.
+[20] Shanlin Sun, Jiaqi Xu, Gabriel de Araujo, Shenghan Zhou,
+Hanwen Zhang, Ziheng Huang, Chenyu You, and Xiaohui
+Xie. CoMA: Compositional human motion generation with
+multi-modal agents. In Proceedings of the AAAI Conference
+on Artificial Intelligence, pages 9206–9214, 2026.
+[21] Guy Tevet, Sigal Raab, Setareh Cohan, Daniele Reda,
+Zhengyi Luo, Xue Bin Peng, Amit H. Bermano, and Michiel
+9
+
+
+van de Panne. CLoSD: Closing the loop between simula-
+tion and diffusion for multi-task character control.
+In In-
+ternational Conference on Learning Representations (ICLR),
+pages 46506–46520, 2025. arXiv:2410.03441.
+[22] Wenjia Wang, Liang Pan, Zhiyang Dou, Jidong Mei, Zhouy-
+ingcheng Liao, Yuke Lou, Yifan Wu, Lei Yang, Jingbo
+Wang, and Taku Komura. SIMS: Simulating stylized human-
+scene interactions with retrieval-augmented script genera-
+tion. In Proceedings of the IEEE/CVF International Con-
+ference on Computer Vision (ICCV), pages 14117–14127,
+2025.
+[23] Yuan Wang, Yali Li, Xiang Li, and Shengjin Wang.
+HSI-GPT: A general-purpose large scene-motion-language
+model for human scene interaction.
+In Proceedings of
+the IEEE/CVF Conference on Computer Vision and Pattern
+Recognition (CVPR), pages 7147–7157, 2025.
+[24] Yin Wang, Zhiying Leng, Haitian Liu, Frederick W. B. Li,
+Mu Li, and Xiaohui Liang.
+Dynamic worlds, dynamic
+humans: Generating virtual human-scene interaction mo-
+tion in dynamic scenes.
+IEEE Transactions on Visual-
+ization and Computer Graphics, 32(5):3062–3072, 2026.
+arXiv:2601.19484.
+[25] Yuan Wang, Xiang Li, Yali Li, Xuege Hou, and Shengjin
+Wang.
+HSI-GPT2: A dual-granularity large motion rea-
+soning model with diffusion refinement for human-scene in-
+teraction. In Proceedings of the IEEE/CVF Conference on
+Computer Vision and Pattern Recognition (CVPR), pages
+16432–16442, 2026.
+[26] Zan Wang, Yixin Chen, Tengyu Liu, Yixin Zhu, Wei Liang,
+and Siyuan Huang. HUMANISE: Language-conditioned hu-
+man motion generation in 3d scenes. In Advances in Neural
+Information Processing Systems, pages 14959–14971, 2022.
+[27] Qi Wu, Yubo Zhao, Yifan Wang, Xinhang Liu, Yu-Wing
+Tai, and Chi-Keung Tang. Motion-agent: A conversational
+framework for human motion generation with LLMs. In In-
+ternational Conference on Learning Representations (ICLR),
+pages 48023–48043, 2025. arXiv:2405.17013.
+[28] Xiaoyang Wu, Daniel DeTone, Duncan Frost, Tianwei
+Shen, Chris Xie, Nan Yang, Jakob Engel, Richard New-
+combe, Hengshuang Zhao, and Julian Straub. Sonata: Self-
+supervised learning of reliable point representations. In Pro-
+ceedings of the IEEE/CVF Conference on Computer Vision
+and Pattern Recognition (CVPR), pages 22193–22204, 2025.
+arXiv:2503.16429.
+[29] Lixing Xiao, Shunlin Lu, Huaijin Pi, Ke Fan, Liang Pan,
+Yueer Zhou, Ziyong Feng, Xiaowei Zhou, Sida Peng, and
+Jingbo Wang. Motionstreamer: Streaming motion genera-
+tion via diffusion-based autoregressive model in causal latent
+space. In Proceedings of the IEEE/CVF International Con-
+ference on Computer Vision (ICCV), pages 10086–10096,
+2025.
+[30] Zeqi Xiao, Tai Wang, Jingbo Wang, Jinkun Cao, Wenwei
+Zhang, Bo Dai, Dahua Lin, and Jiangmiao Pang. Unified
+human-scene interaction via prompted chain-of-contacts.
+In International Conference on Learning Representations
+(ICLR), pages 24450–24461, 2024. arXiv:2309.07918.
+[31] Wei Yao, Yunlian Sun, Hongwen Zhang, Yebin Liu, and Jin-
+hui Tang. HOSIG: Full-body human-object-scene interaction
+generation with hierarchical scene perception. In Proceed-
+ings of the AAAI Conference on Artificial Intelligence, pages
+11901–11909, 2026. arXiv:2506.01579.
+[32] Hongwei Yi, Justus Thies, Michael J. Black, Xue Bin Peng,
+and Davis Rempe. Generating human interaction motions in
+scenes with text control. In Computer Vision – ECCV 2024,
+pages 246–263. Springer, 2024. arXiv:2404.10685.
+[33] Jianrong Zhang, Yangsong Zhang, Xiaodong Cun, Yong
+Zhang, Hongwei Zhao, Hongtao Lu, Xi Shen, and Ying
+Shan.
+Generating human motion from textual descrip-
+tions with discrete representations.
+In Proceedings of the
+IEEE/CVF Conference on Computer Vision and Pattern
+Recognition (CVPR), pages 14730–14740, 2023.
+[34] Senhe Zhang, Tao Zhang, Yujia Zhang, Zeyu Zhang, and
+Dong Gong. InteractAgent: Agentic human motion inter-
+action with memory-augmented reflection.
+arXiv preprint
+arXiv:2610.25649, 2026.
+[35] Kaifeng Zhao, Yan Zhang, Shaofei Wang, Thabo Beeler, and
+Siyu Tang. Synthesizing diverse human motions in 3d indoor
+scenes. In Proceedings of the IEEE/CVF International Con-
+ference on Computer Vision (ICCV), pages 14738–14749,
+2023.
+[36] Yude Zou, Junji Gong, Xing Gao, Zixuan Li, Tianxing Chen,
+and Guanjie Zheng. Infbagel: Human-object-scene interac-
+tion generation with dynamic perception and iterative refine-
+ment. In The Fourteenth International Conference on Learn-
+ing Representations (ICLR), 2026. arXiv:2604.04843.
+10
+
+
+CIRCA: Learning Scene-Grounded Motion Agents for Long-Horizon
+Human-Object-Scene Interaction
+Supplementary Material
+S1. Additional Experiments
+We first test whether VLM replanning enables CIRCA to
+complete the user’s task when the original plan is no longer
+feasible.
+We then compare completion-based and time-
+based rules for switching subtasks and examine how iter-
+ative grasp refinement affects hand–object contact.
+S1.1. Replanning After Execution Feedback
+Blocked seat. We compare fixed-target execution with
+VLM replanning in 12 episodes across 8 scenes from the
+LINGO dataset [2]. Episode success requires the character
+to complete every subtask: approach a seat of the requested
+type, sit down, stand back up, and walk to a specified desti-
+nation. Both policies use the same MotionLM and share the
+motion generated during the approach to the planned seat.
+We then place an obstacle and provide both policies with an
+overhead image and executor feedback stating that the seat
+is blocked. The fixed-target policy stops in all 12 episodes.
+With replanning, GPT-6 Astra [7] selects an alternative seat
+in all 12 episodes. The character sits on the new seat in 11
+and completes the full episode in 7 (Table S1a).
+Empty cabinet. The task is to bring the requested cup or
+water bottle to the dining table. The initial plan is to retrieve
+it from the cabinet. The executor reports only that the cabi-
+net door has opened; the planner must infer from the image
+that the cabinet is empty and locate the requested object on
+the counter below. For each layout, we issue requests on the
+same image, swap the objects, and repeat the requests. The
+VLM planner (GPT-6 Astra) selects the requested object in
+all 24 trials, compared with 12 for the fixed rule, which al-
+ways selects the left side of the counter (Table S1b). The
+full episode succeeds in 23 of 24 trials.
+We also repeat both experiments with Qwen3.8-27B [8]
+running locally as the planner, keeping the motion execu-
+tor unchanged. CIRCA completes the full seating task in 7
+of 12 episodes and the full cabinet task in 18 of 24 trials,
+showing that it can replan and execute these tasks without
+relying on an online service or a closed-source VLM.
+S1.2. Arrival-Based Subtask Switching
+On Test-120, we keep the subtask sequence, spatial goals,
+and MotionLM fixed and vary how the executor determines
+when to advance to the next subtask (Table S2). For goal-
+directed interactions, the arrival-based rule advances when
+the generated motion meets the subtask’s completion crite-
+rion. The two timed rules instead advance after the recorded
+(a) Blocked seat
+Selected
+Sat on the
+Completed the
+Method
+another seat
+new seat
+full episode
+Fixed seat
+—
+0/12
+0/12
+Replan: GPT-6 Astra
+12/12
+11/12
+7/12
+Replan: Qwen3.8-27B
+12/12
+10/12
+7/12
+(b) Empty cabinet
+Selected the
+Reached the
+Completed the
+Method
+requested object
+requested object
+full episode
+Fixed rule
+12/24
+—
+—
+Replan: GPT-6 Astra
+24/24
+24/24
+23/24
+Replan: Qwen3.8-27B
+24/24
+24/24
+18/24
+Table S1. Replanning when the intended seat is blocked (a) or the
+requested object is absent from the cabinet (b). Dashes: the fixed-
+seat policy cannot switch seats; the fixed-left rule is evaluated only
+on object choice.
+Completed
+Completed
+Frames
+Collision
+Switching rule
+episodes ↑
+subtasks ↑
+↓
+(%) ↓
+On arrival
+99.7
+243.3
+42.0k
+11.9
+At recorded duration
+73.0
+206.7
+41.1k
+13.2
+At time limit
+100.7
+245.0
+60.9k
+16.4
+Table S2. Subtask switching on Test-120. Each run includes 120
+episodes and 269 goal-directed subtasks.
+Results are averaged
+over three seeds.
+subtask duration or after the full time budget, regardless of
+completion. Compared with switching at the recorded du-
+ration, arrival-based switching completes more target sub-
+tasks (243.3 vs. 206.7). Compared with using the full time
+budget, it completes nearly as many episodes (99.7 vs.
+100.7) with 31% fewer generated frames and a lower col-
+lision rate (11.9% vs. 16.4%).
+S1.3. Hand Grasp Refinement
+Refinement procedure. For object grasping, we refine fin-
+ger articulation with a VLM agent conditioned on the hand–
+object configuration. Given the wrist pose and object geom-
+etry, the agent observes multi-view renderings and outputs
+finger joint angles while keeping the wrist and body fixed.
+Each update produces new images and geometric feedback
+on contact distances, penetration, and joint limits. Based on
+the updated renderings and geometric feedback, the agent
+decides whether to further adjust the finger joints or termi-
+nate refinement. A bimanual temporal VAE encodes the
+current hand pose and the refined grasp pose into latent rep-
+resentations. We interpolate between these representations
+over time and decode the intermediate states to generate a
+11
+
+
+Finger–object
+Max.
+Joint-limit
+distance
+penetration
+violation
+Method
+(mm) ↓
+(mm) ↓
+(◦) ↓
+Initial pose
+50.36
+1.79
+0.00
+Geometric optimization
+3.05
+5.86
+17.52
+VLM, single pass
+12.91
+6.86
+7.16
+VLM, iterative feedback
+2.09
+1.78
+6.95
+Table S3. Hand grasp refinement on 30 hand–object configurations
+across six object categories. Iterative feedback improves finger
+contact and reduces penetration relative to a single VLM predic-
+tion.
+smooth transition in finger articulation.
+Evaluation. We evaluate 30 hand–object configurations
+from TRUMANS recordings across six object categories.
+Starting from an open hand, we compare geometric opti-
+mization using Adam [4] for 30 steps, a single VLM predic-
+tion, and iterative VLM refinement with agent-determined
+stopping. Table S3 reports finger–object contact distance,
+maximum penetration, and joint-limit violation. Contact
+distance is the larger of the thumb’s surface distance and
+the smallest surface distance among the other fingers, each
+measured as the 10th percentile over distal vertices. Joint-
+limit violation measures angular excess beyond anatomical
+limits.
+Iterative feedback reduces the contact distance from
+12.91 mm to 2.09 mm and penetration from 6.86 mm to
+1.78 mm relative to a single prediction.
+Compared with
+geometric optimization, the final poses also have smaller
+contact distances and lower joint-limit violation, with pen-
+etration reduced by 70%.
+S2. Experimental Details
+S2.1. Baseline Adaptations and Evaluation Protocol
+Baseline
+adaptations. We
+retrain
+TRUMANS
+[3],
+LINGO [2], and SceMoS [1] on the same TRUMANS
+split as CIRCA. TRUMANS follows the route through
+successive pelvis waypoints and uses its hand models
+for object targets.
+LINGO retains its local steering but
+uses the supplied route and subtask sequence in place
+of its own planner.
+For SceMoS, the executor sets the
+horizontal pelvis trajectory and heading; the model predicts
+pelvis height and body pose. CLoSD [9] uses its released
+controller with pelvis targets for locomotion and wrist
+targets for hand interactions, including articulated parts.
+InteractAgent [11] instead plans from task text and scene
+images without access to goal coordinates or routes. We
+use GPT-6 Astra [7] for its planning and reflection and
+retain the released Motion-Agent executor.
+Task success. Across all methods, we evaluate the gener-
+ated motion at 30 Hz using the same task-specific success
+criteria. Sitting and standing require a frame in which the
+pelvis is within 15 cm horizontally and 10 cm vertically of
+Initial pose
+Single pass
+Iterative feedback
+Bottle
+Mouse
+Figure S1. Hand poses for a bottle and a computer mouse before
+refinement, after one VLM prediction, and after iterative refine-
+ment with visual and geometric feedback.
+the target, the heading error is at most 45◦, and the lower
+foot is within 10 cm of the floor. For sitting, the mean an-
+gle of the two thighs from the downward vertical must also
+reach 40◦. Picking, placing, and operating an articulated
+part require the designated wrist to come within 10 cm of
+the target point. A goal-directed subtask must meet its cri-
+terion within its frame budget; a subtask skipped because
+a prerequisite failed counts as unsuccessful. Subtask suc-
+cess is the percentage of goal-directed interaction subtasks
+completed successfully. An episode succeeds only if every
+subtask in the sequence is completed. Goal accuracy is the
+percentage of goal-directed subtasks in which the pelvis or
+designated wrist comes within 25 cm of its target.
+Motion quality. Collision is the percentage of executed
+subtasks in which a body vertex penetrates the initial scene
+geometry by more than 8 cm in any frame.
+We exempt
+seated contact at the pelvis and upper legs and hand contact
+within 15 cm of the interaction target. Skate is the fraction
+of frame transitions in which an ankle or toe moves hor-
+izontally faster than 0.75 m/s while less than 5 cm above
+the floor. For FID on Test-120, we compare generated and
+recorded motions in 64-frame windows with a stride of 32
+frames, using a frozen motion encoder trained contrastively
+on the TRUMANS training split.
+S2.2. VLM Planning and Grounding
+Planner input and output. At the start of an episode, the
+VLM uses the user’s instruction and the initial scene views
+to form a coarse activity plan and propose an ordered se-
+quence of subtasks. The executor carries out the first sub-
+task; the remaining subtasks provide look-ahead for motion
+transitions. After a subtask completes or times out, the sys-
+tem supplies the VLM with the previous plan, the executor’s
+feedback, and updated scene views. The VLM uses this in-
+formation to confirm or revise the plan and select the next
+subtask. For navigation subtasks, the planner selects way-
+points in the top-down view, and the system maps them to
+12
+
+
+the ground plane.
+Planning evaluation. Table 3 of the main paper compares
+four planning methods on 59 sitting and 41 placing instruc-
+tions. We score target selection on all 100 tasks: the pre-
+dicted point must lie within the annotated box of any accept-
+able target. We score facing and approach on all 59 sitting
+tasks, counting an incorrect target as a failure for both met-
+rics. Facing requires a predicted heading within 45◦of the
+annotated direction; approach requires a stance on the open
+side of the seat, within 90◦of its opening direction. We
+compare route clearance on the same 31 tasks for which all
+four methods selected a correct target and returned a route.
+We sample each route at equal intervals, measure the dis-
+tance to the nearest obstacle at each point, and average first
+over points and then over tasks.
+Replanning example. The upper refrigerator door remains
+closed after the character pulls its handle. Given this feed-
+back, the planner selects the lower handle for the next at-
+tempt.
+Planner input.
+User instruction: Get ready to meet a client at the
+office.
+Planner memory: Set out a drink and a booklet, then
+meet the client in the corridor.
+Executor feedback: At the refrigerator, facing the
+doors. The upper handle was pulled, but the door
+stayed closed. No drink has been retrieved.
+Views: Office from above; refrigerator from the
+character’s viewpoint (832 by 444 pixels).
+Revise the remaining activity plan. List the next few
+physical subtasks in order. For the first subtask, name
+the target and give a pixel on it in the refrigerator view,
+measured from the top left. Return compact JSON:
+plan, subtasks, target, pixel.
+Planner reply.
+{"plan":
+"Set out a drink and a booklet,
+then meet the client in the corridor.",
+"subtasks":
+["Pull the lower
+refrigerator door handle to open it.",
+"Take out a drink and close the
+refrigerator door.", "Place the drink at
+the meeting table.", "Collect a booklet
+from the bookcase and place it beside the
+drink.", "Go to the corridor to meet the
+client."],
+"target":
+"Lower refrigerator door
+handle",
+"pixel":
+[451,304]}
+The camera ray through the selected pixel intersects the
+scene mesh to give the wrist target for the pull. Picking
+up the drink remains provisional until the next observation
+confirms that the lower door has opened and a drink is visi-
+ble.
+S2.3. Motion Training
+Motion tokenizer. At 30 Hz, the tokenizer represents 64
+motion frames with 16 discrete codes from a codebook of
+size 512. The decoder receives four preceding body frames
+as well as the pelvis route and wrist targets. We train on
+pairs of windows offset by 32 frames, so the second win-
+dow starts where the executor would request its next pre-
+diction. During counterfactual training, we keep the motion
+codes fixed and perturb either the pelvis route or a wrist tar-
+get. For the pelvis route, we scale the horizontal speed by a
+factor of 0.8–1.2 and gradually introduce up to 30◦of addi-
+tional turning over the window; for a wrist target, we shift
+its position by 5–15 cm. We train the tokenizer for 30,000
+updates with 128 window pairs per update and a learning
+rate of 10−4, then freeze it.
+Scene encoding. At each prediction step, we sample scene
+points from a 3D region around the character.
+The re-
+gion covers a 3 m × 3 m area centered on the pelvis in
+the ground plane and extends vertically from 0.05 m be-
+low the floor to 2.5 m above it. We sample 24,000 points
+from mesh surfaces within this region and voxelize them at
+2.5 cm resolution. A frozen Sonata encoder [10] produces
+512-dimensional features, which a trainable two-layer MLP
+projects into scene tokens for the MotionLM.
+MotionLM training. We initialize the MotionLM from
+SpatialLM1.1-Llama-1B [6].
+Given scene features, 32
+frames of body history and the current task, it predicts the
+16 codes for the next window. We use AdamW [5] with
+a batch size of 16 and peak learning rates of 10−5 for the
+pretrained backbone and point-cloud projector, and 10−4
+for the new motion embeddings and body-history projec-
+tion. The MotionLM is trained for 40,000 updates with a
+linear warmup over the first 1,200 updates and cosine de-
+cay thereafter. We then collect rollouts from the supervised
+model and use the resulting data for 10,000 correction up-
+dates. Each correction batch contains eight examples with
+recorded histories and eight with generated histories. We
+halve peak learning rates during correction. On a single
+NVIDIA A100 (80 GB) GPU, the supervised and correc-
+tion updates take 12.4 h and 3.7 h, respectively. Collecting
+rollouts and constructing their training targets takes a fur-
+ther 2.9 h.
+References
+[1] Anindita Ghosh, Vladislav Golyanik, Taku Komura, Philipp
+Slusallek, Christian Theobalt, and Rishabh Dabral. Scemos:
+Scene-aware 3d human motion synthesis by planning with
+geometry-grounded tokens. In Proceedings of the IEEE/CVF
+Conference on Computer Vision and Pattern Recognition
+(CVPR), pages 16443–16453, 2026.
+[2] Nan Jiang, Zimo He, Zi Wang, Hongjie Li, Yixin Chen,
+Siyuan Huang, and Yixin Zhu. Autonomous character-scene
+interaction synthesis from text instruction. In SIGGRAPH
+13
+
+
+Asia 2024 Conference Papers (SA Conference Papers ’24),
+Tokyo, Japan, 2024. ACM. arXiv:2410.03187.
+[3] Nan Jiang, Zhiyuan Zhang, Hongjie Li, Xiaoxuan Ma, Zan
+Wang, Yixin Chen, Tengyu Liu, Yixin Zhu, and Siyuan
+Huang. Scaling up dynamic human-scene interaction mod-
+eling. In Proceedings of the IEEE/CVF Conference on Com-
+puter Vision and Pattern Recognition (CVPR), pages 1737–
+1747, 2024.
+[4] Diederik P. Kingma and Jimmy Ba.
+Adam: A method
+for stochastic optimization. In International Conference on
+Learning Representations, 2015.
+[5] Ilya Loshchilov and Frank Hutter.
+Decoupled weight de-
+cay regularization. In International Conference on Learning
+Representations, 2019.
+[6] Yongsen Mao, Junhao Zhong, Chuan Fang, Jia Zheng, Rui
+Tang, Hao Zhu, Ping Tan, and Zihan Zhou.
+SpatialLM:
+Training large language models for structured indoor model-
+ing. In Advances in Neural Information Processing Systems,
+pages 45165–45195, 2025. arXiv:2506.07491.
+[7] OpenAI.
+GPT-6 Astra.
+https://developers.
+openai.com/api/docs/models/gpt-6-astra,
+2026. Accessed: November 17, 2026.
+[8] Qwen Team.
+Qwen3.8-27B model card.
+https://
+huggingface.co/Qwen/Qwen3.8-27B, 2026.
+[9] Guy Tevet, Sigal Raab, Setareh Cohan, Daniele Reda,
+Zhengyi Luo, Xue Bin Peng, Amit H. Bermano, and Michiel
+van de Panne. CLoSD: Closing the loop between simula-
+tion and diffusion for multi-task character control.
+In In-
+ternational Conference on Learning Representations (ICLR),
+pages 46506–46520, 2025. arXiv:2410.03441.
+[10] Xiaoyang Wu, Daniel DeTone, Duncan Frost, Tianwei
+Shen, Chris Xie, Nan Yang, Jakob Engel, Richard New-
+combe, Hengshuang Zhao, and Julian Straub. Sonata: Self-
+supervised learning of reliable point representations. In Pro-
+ceedings of the IEEE/CVF Conference on Computer Vision
+and Pattern Recognition (CVPR), pages 22193–22204, 2025.
+arXiv:2503.16429.
+[11] Senhe Zhang, Tao Zhang, Yujia Zhang, Zeyu Zhang, and
+Dong Gong. InteractAgent: Agentic human motion inter-
+action with memory-augmented reflection.
+arXiv preprint
+arXiv:2610.25649, 2026.
+14
