@@ -1,0 +1,1960 @@
+STREAM-Nav: Two-Stage Route-Guided Generation of Whole-Body Motion
+for Humanoid Navigation in Dynamic Crowds
+Tianyu Zhang1,2
+Zhiyuan Ma3
+Yinghao Li4
+Zhuohao Li4,2
+Jieliang Zhao1
+Qing Zhang4
+Wei-Shi Zheng4
+1Beijing Institute of Technology
+2Shenzhen Loop Area Institute
+3Shenzhen University
+4Sun Yat-sen University
+Goal
+Goal
+Goal
+Goal
+(a) Dense-crowd navigation
+(b) Crowds with static obstacles
+Figure 1. Humanoid navigation in dense crowds. Recorded simulation frames show STREAM-Nav performing (a) dense-crowd navigation
+and (b) navigation among moving pedestrians and static obstacles.
+Abstract
+Humanoid navigation in dynamic crowds requires coordinat-
+ing route choice and passage timing with whole-body motion.
+A clear path for the robot’s base can still bring its arms or
+torso into contact with pedestrians. Base routes and ve-
+locity commands leave joint configurations unspecified, yet
+planning full-body motion over a long horizon substantially
+increases computational cost. We propose STREAM-Nav, a
+two-stage conditional flow framework that uses long-horizon
+routes to guide short-horizon whole-body motion genera-
+tion. The Coarse stage proposes routes paired with whole-
+body references. Conditioned on each proposed route, the
+Guided stage generates a new route and its corresponding
+motion reference. We train the generator on geometrically
+screened closed-loop trajectories and refine it through rein-
+forcement learning in physics simulation. For scenes with
+static obstacles, a Coarse-stage static-geometry adapter
+(CSA) adjusts route proposals, and the selector accounts for
+obstacle clearance. In simulations with reactive pedestrians,
+STREAM-Nav completes 118 of 120 crowd-navigation tasks
+across five independent training seeds and reduces mean
+robot–pedestrian contact events by 50.8% relative to AG-
+ILE+ORCA. We also deploy STREAM-Nav on a Unitree G1
+using onboard LiDAR in dynamic crowds with and without
+static obstacles.
+1
+arXiv:2612.21739v1  [cs.RO]  14 Dec 2026
+
+
+1. Introduction
+Humanoid robots moving through crowded shared spaces
+must coordinate their whole-body motion with the movement
+of nearby pedestrians. To reach a goal, a robot must choose a
+path through the crowd, decide when to pass through moving
+gaps, and execute the required joint movements while main-
+taining balance. Even when the planned base path is clear,
+body orientation, limb configuration, and tracking errors af-
+fect whether other parts of the robot come into contact with
+pedestrians. Crowd navigation therefore requires planning
+not only where and when the robot moves, but also how its
+entire body moves along the route.
+Hierarchical navigation systems guide locomotion
+through base trajectories, footstep plans, or velocity com-
+mands. Bipedal social-navigation methods account for lo-
+comotion constraints when planning footsteps [23] or se-
+lecting walking speeds and headings [32]. Trackers such
+as SONIC [16] can execute whole-body motion references.
+However, these high-level commands leave the joint con-
+figurations for passage unspecified at the navigation level.
+To pass through a moving gap, for example, a robot must
+time its entry and coordinate its torso rotation and arm mo-
+tion with nearby pedestrians. Long-horizon whole-body
+planning substantially increases computation by requiring
+high-dimensional joint predictions at every time step. Short
+motion sequences alone lack the longer-term context needed
+to anticipate openings in the crowd.
+We introduce STREAM-Nav (two-stage route-guided
+generation of whole-body motion for navigation).
+Our
+framework uses conditional flow matching [13] in two stages.
+The Coarse generator proposes diverse route–motion pairs.
+Conditioned on each proposed route, the Guided genera-
+tor produces a new route and its corresponding whole-body
+motion reference. Paired supervision comes from a closed-
+loop pipeline combining route guidance, candidate genera-
+tion, geometric screening, and physical execution. Drawing
+on ReinFlow’s stochastic sampling approach [30], we fine-
+tune the Coarse generator through reinforcement learning.
+Task returns from physics simulation account for navigation
+progress, contact, stability, and efficiency. At each replan-
+ning step, a geometric selector chooses a candidate, and the
+tracker executes a short prefix of its motion reference.
+In STREAM-Nav, we use long-horizon routes to guide
+short-horizon whole-body motion generation, where these
+two temporal scales serve distinct roles: long-horizon routes
+encode root position, body orientation, and passage timing,
+while short references specify joint positions, joint velocities,
+and body orientation for near-term execution. This gives the
+navigation layer explicit body configurations to screen for
+pedestrian clearance, including arm and torso motion that a
+base path leaves unspecified. Route conditioning coordinates
+these near-term movements with the intended passage and
+its timing, without requiring a dense joint trajectory over the
+full route horizon. For scenes with pedestrians and static
+obstacles, we introduce a lightweight Coarse-stage static-
+geometry adapter (CSA). The adapter adjusts route proposals
+while the Coarse backbone and the entire Guided model
+remain frozen. Guided responds to obstacles through the
+adapted route.
+In closed-loop physics simulation with reactive pedestri-
+ans, STREAM-Nav reaches 118 of 120 crowd-navigation
+goals (98.3%) across five independent training seeds and re-
+duces mean human-contact events by 50.8% relative to AG-
+ILE+ORCA, the command-based baseline with the fewest
+human contacts. It also reaches all 50 mixed crowd–obstacle
+goals without falling. We further deploy STREAM-Nav on a
+physical Unitree G1 humanoid using onboard LiDAR obser-
+vations in both dynamic crowds and mixed crowd–obstacle
+scenes.
+Our contributions are:
+• We introduce a two-stage conditional flow framework that
+uses long-horizon routes to guide short-horizon whole-
+body generation, coupling passage decisions with the
+required body configurations. Geometrically screened
+closed-loop supervision and reinforcement learning train
+this coupling from reference trajectories and physical task
+returns.
+• We develop CSA to incorporate obstacle constraints into
+route proposals while keeping both pretrained generators
+frozen. Combined with obstacle-aware selection, it sup-
+ports whole-body navigation among moving pedestrians
+and static obstacles.
+• Evaluations across five independent training seeds demon-
+strate reduced contacts and high task completion. Struc-
+tured interactions illustrate body-aware passage choices,
+complemented by LiDAR-based Unitree G1 deployments
+in dynamic crowds and mixed crowd–obstacle scenes.
+2. Related Work
+2.1. Navigation in Dynamic Crowds
+Classical crowd navigation models interaction dynamics
+through social forces [9] or reciprocal velocity obstacles [26].
+Learning-based methods estimate time-to-goal values [4]
+and model pedestrian interactions with attention, graphs, or
+recurrent networks [2, 3, 14]. DR-MPC combines model pre-
+dictive control with model-free reinforcement learning [7],
+while SFM-NMPC embeds social-force pedestrian dynam-
+ics within nonlinear MPC [25]. SICNav embeds an ORCA
+pedestrian model in bilevel MPC to plan robot motion and
+predict crowd responses [21]. Complementary strategies
+steer robots by following compliant pedestrian leaders or
+aligning with crowd flows [12, 33].
+When extended to
+bipedal platforms, methods incorporate social reachable
+sets [23] or account for tracking effects within reduced-order
+locomotion models [32]. However, existing systems predom-
+2
+
+
+inantly treat the robot as a 2D planar base or a simplified
+rigid cylinder, leaving limb clearance and upper-body orien-
+tation unaddressed. In contrast, STREAM-Nav introduces
+explicit whole-body joint references into crowd navigation,
+coordinating articulated body postures and pass-through tim-
+ing with route-level spatial guidance.
+2.2. Humanoid Motion Generation and Tracking
+Physics-based character and humanoid control relies on task-
+driven imitation [17], adversarial motion priors [18], and
+reusable skill embeddings [19]. Recent advances scale im-
+itation to robust fall recovery [15], real-time whole-body
+teleoperation [8], and physical human–object interaction via
+teacher distillation [28], with tracking frameworks such as
+SONIC [16] providing versatile low-level execution inter-
+faces. TANGO [11] generates whole-body joint actions from
+language and egocentric RGB for navigation in cluttered
+indoor environments. STREAM-Nav addresses reactive
+crowds, where pedestrian motion affects body clearance and
+passage timing. It conditions short-horizon whole-body mo-
+tion generation on long-horizon, time-parameterized routes
+to coordinate joint configurations with route choice and pas-
+sage timing.
+2.3. Generative Policies and Reinforcement Learn-
+ing
+Diffusion and flow matching models have gained promi-
+nence in trajectory synthesis [10, 13], visuomotor action gen-
+eration [5], and physics-projected character animation [29].
+In mobile robotics, generative policies forecast visual fu-
+tures [1], predict navigation trajectories from human walking
+data [27], or generate socially compliant crowd paths [24].
+FLUX [6] uses rectified flow and static-to-dynamic learning
+for navigation across robot embodiments. These trajectory-
+based policies produce navigation paths without explicit
+joint-motion references. STREAM-Nav instead pairs long-
+horizon routes with short-horizon whole-body references and
+uses proposed routes to guide a second stage of route–motion
+generation. Beyond supervised learning, diffusion policy gra-
+dients [20] and stochastic flow-chain likelihoods [30] enable
+reinforcement learning to optimize generative policies for
+task objectives. Whereas Crowd-FM [24] learns a scoring
+model for candidate selection, STREAM-Nav uses reinforce-
+ment learning to optimize candidate-set generation using
+task returns from closed-loop physics simulation.
+3. Method
+STREAM-Nav addresses humanoid navigation by coupling
+where and when to pass with how the whole body moves
+through the available space (Fig. 2). Our central idea is to use
+long-horizon routes to guide near-term whole-body motion,
+preserving navigation context without generating detailed
+joint trajectories over the entire route horizon. We realize
+this idea through two-stage conditional generation, with CSA
+incorporating obstacle constraints into route proposals.
+3.1. Task Formulation and Overview
+The robot must reach its goal efficiently while maintaining
+balance and limiting contact with reactive pedestrians. A
+frozen Env-HRI model updates pedestrian velocities based
+on interactions with surrounding pedestrians and the robot’s
+executed motion. In simulation, the policy receives cur-
+rent robot and crowd states, without future pedestrian tra-
+jectories or candidate-specific simulator queries. On hard-
+ware, separate LiDAR encoders replace pedestrian-derived
+environment tokens with features from three aligned scans
+(Supp. S2.8).
+The robot observation st ∈R203 stacks three recent pro-
+prioceptive states (joint kinematics and base dynamics) with
+the planar unit goal direction (Supp. S1.1). The local crowd
+is represented by masked tokens Pt ∈R64×11 capturing rela-
+tive kinematics, bounding geometries, and short-horizon risk
+features of nearby and priority pedestrians. With the validity
+mask mP
+t , the complete observation is ot = (st, Pt, mP
+t ).
+Given ot, STREAM-Nav generates candidate pairs yt =
+(at, ℓt) comprising a short-horizon whole-body reference at
+and a long-horizon time-parameterized route ℓt.
+3.2. Closed-Loop Data Generation
+Training examples pair observations with selected whole-
+body references and subsequently realized routes, obtained
+through candidate generation, geometric screening, and
+closed-loop physical execution.
+Candidate generation and geometric screening.
+The
+data-generation pipeline constructs candidate motions from
+route-guided commands and motion seeds. Forward kinemat-
+ics provides articulated body configurations for self-collision
+and crowd-clearance screening. A subset of candidates is
+further refined via local joint-residual optimization before
+final admission.
+Closed-loop execution and paired target admission.
+During data collection, frozen SONIC [16] executes a 0.2 s
+reference prefix in PhysX before replanning.
+Admitted
+episodes reach the goal without falling and satisfy the
+contact-force criterion. At each valid time t, we pair the
+references subsequently submitted over 1.1 s with the root
+and center-of-mass path realized by the same rollout. Both
+targets span subsequent replanning decisions, linking sub-
+mitted references to realized route timing (Fig. 3(a)).
+3.3. Route-Guided Whole-Body Generation
+We jointly generate long-horizon routes and short-horizon
+whole-body references, then use each proposed route to
+guide the generation of a new route–motion pair.
+3
+
+
+(a) Closed-loop data (b) Two-stage route-guided generation
+(c) Reinforcement learning
+(d) Closed-loop execution
+Route guidance
++ motion seeds
+Geometric screening
++ joint refinement
+Physical execution
+Observe + replan
+Paired supervision
+Realized route + time
+t
+Robot + goal
+Local crowd
+Shared observation
+Coarse
+Long route k
+≤ 6 s
+Position / heading / time
+Short reference k
+1.1 s
+Guided
+Coarse
+route k
+Long route k
+≤ 6 s
+Guided
+Whole-body reference k
+1.1 s
+16  paired candidates
+Coarse + critic
+Simulation returns
+Guided remains frozen
+Coarse
++ Guided
+Fixed selector
+SONIC
+Updated observation
+t
+t + T
+Adapter
+Static geometry
+Obstacle adaptation:
+only the adapter trains
+16 paired proposals
+Figure 2. STREAM-Nav framework. (a) Screened closed-loop rollouts pair submitted whole-body references with routes realized through
+physical execution. (b) Coarse generates 16 pairs of long routes and short whole-body references; each long route conditions one new
+Guided pair. CSA conditions Coarse on static geometry while both pretrained generators remain frozen. (c) Reinforcement learning updates
+Coarse and the critic using closed-loop simulation and task rewards, while Guided remains frozen. (d) Selection and tracking form a closed
+loop: simulation uses 0.2 s reference prefixes, while hardware uses asynchronous reference handoffs.
+Paired route and motion representations.
+At decision
+time t, the output yt = (at, ℓt) ∈R976 comprises a short-
+horizon whole-body reference and a long-horizon navigation
+route:
+at = {(qref
+j , ˙qref
+j , r6D
+j
+)}11
+j=0 ∈R12×64,
+ℓt = {(pCoM
+j
+, proot
+j
+, r6D
+j
+, δj)}16
+j=1 ∈R16×13.
+(1)
+The short reference specifies joint positions, joint velocities,
+and root orientation relative to the current orientation over
+12 frames at 0.1 s intervals. The long route has 16 nodes
+sampled by planar arc length within the next 6 s and 3 m of
+travel, with unavailable targets masked. Nodes retain root
+and center-of-mass positions, body orientation, and times-
+tamps. These timestamps preserve passage timing across
+nonuniform temporal intervals. The route guides where and
+when to move; the short reference specifies near-term articu-
+lation.
+Two-stage route-conditioned generation.
+For each can-
+didate k, a Coarse generator first produces a complete route–
+motion pair from the current observation and a noise sam-
+ple. A Guided generator then produces a new complete
+route–motion pair conditioned on the observation and the
+corresponding Coarse route:
+yc
+k = Gc(ot, ϵk,c),
+yg
+k = Gg(ot, ℓc
+k, ϵk,g).
+(2)
+(a) Paired representations at decision t
+Long route
+Up to 6 s
+16 nodes with timestamps
+Whole-body
+reference
+12 frames
+0
+1.1 s
+Whole-body
+reference detail
+(b) Execute a prefix, then regenerate both
+t
+Observe + replan
+0.2 s
+t + 0.2 s
+Figure 3. Route and whole-body reference horizons. (a) A
+timestamped route spanning up to 6 s is paired with a 1.1 s whole-
+body reference. (b) In simulation, a 0.2 s prefix (green) precedes
+regeneration of the route and whole-body reference. Orange: route;
+blue: whole-body reference.
+Both stages output complete pairs: Guided generates a new
+route and whole-body reference conditioned on ℓc
+k. We
+sample K = 16 paired candidates and pass the Guided
+outputs to the fixed selector.
+Conditional flow learning.
+Both generators parameterize
+continuous vector fields via conditional flow matching [13],
+constructing straight probability paths between noise and
+4
+
+
+data distributions for efficient sampling with few integration
+steps. Specifically, both generators predict the normalized
+endpoint ˆ¯y = fθ(xτ, τ, c) from xτ = (1 −τ)ϵ + τ ¯y, where
+ϵ ∼N(0, I) and τ ∼U[0, 1]. The condition is c = ot for
+Coarse and c = (ot, ℓc) for Guided. The predicted endpoint
+defines the sampling vector field
+vθ(xτ, τ, c) = fθ(xτ, τ, c) −xτ
+max(1 −τ, 10−3).
+(3)
+Each stage is sampled using 12 Euler steps.
+For prediction error e = ˆ¯y −¯y and route-validity mask
+m, Coarse minimizes the event-weighted mean of short-
+reference and route errors:
+Lc
+SL =
+⟨︄
+∥ec,short∥2
+2
+768
++
+∑︁
+d md(ec,long
+d
+)2
+max(∑︁
+d md, 1)
+⟩︄
+wevt
+,
+(4)
+where ⟨Lb⟩w
+= ∑︁
+b wbLb/ ∑︁
+b wb and wevt
+∈[1, 3]
+weights examples by crowd risk. We train Coarse, then
+freeze it while training Guided.
+Guided emphasizes early reference frames and matches
+joint-position increments:
+Lg
+SL = ⟨Lg
+short + Lroute(eg, m) + 0.3Linc⟩wevt .
+(5)
+Here, Lroute is the masked route error above, Lg
+short av-
+erages framewise errors with weights (2, 2, 1, . . . , 1), and
+Linc matches denormalized joint-position increments using
+per-joint scales (Supp. S1.2). With probability 0.5, a per-
+turbed recorded route replaces the conditioning route. Both
+generators start from random initialization.
+Reinforcement Learning Fine-Tuning.
+After supervised
+initialization, we fine-tune the policy through reinforcement
+learning using returns from closed-loop physics simulation
+for goal completion, progress, contact avoidance, stabil-
+ity, and posture. RL updates only Coarse and the critic
+(Fig. 2(c)); Guided, the noise network, and the selector re-
+main fixed.
+We formulate policy optimization over the joint stochas-
+tic sampling chains of the entire candidate set Zt
+=
+{xc,k
+0:T , xg,k
+0:T }K
+k=1. The policy log probability sums transi-
+tion log densities across both stages, all candidates, and all
+integration steps. Guided likelihoods are evaluated using
+the Coarse routes recorded during sampling. Using the joint
+sampling-chain likelihood of all candidates, RL updates the
+Coarse sampling policy with task returns from the selected
+candidate’s physical execution.
+We rescale return-to-go as ˜Gt = (Gt −100)/100 and
+compute At = ˜Gt −Vϕfit(ot, cV
+t ), with goal distance and
+remaining time as additional critic inputs. Advantages ¯At
+standardized over the full collected batch and full-chain ra-
+tios ρt = πθ(Zt)/πbeh(Zt) define the clipped surrogate [22]
+Et
+[︁
+min
+(︁
+ρt ¯At, clip(ρt, 1 −η, 1 + η) ¯At
+)︁]︁
+−1.0Lanchor,
+(6)
+where η = 0.01. The anchor averages endpoint squared
+errors against frozen supervised Coarse predictions. Seven-
+level backtracking requires full-batch empirical joint k3 ≤
+0.005; averaging dimensions and acceptance checks are de-
+tailed in Supp. S1.3.
+Candidate selection and receding-horizon execution.
+The fixed selector chooses k∗= S({yg
+k}16
+k=1, ot) using
+goal progress, pedestrian clearance, and robot geometry.
+Pedestrian clearance compares the Guided planar root route
+against constant-velocity pedestrian forecasts over approx-
+imately 1.6 s, modeling the robot base as a 0.45 m disk.
+Forward-kinematics and self-collision checks evaluate the
+initial frames of the short whole-body reference.
+The selected joint positions are interpolated and differ-
+entiated to obtain velocities. These references and the root
+orientation are passed to the tracker, while root and center-of-
+mass positions anchor the route frame. In simulation, a 0.2 s
+prefix precedes replanning with physics paused (Fig. 3(b)).
+Hardware uses asynchronous reference handoffs while track-
+ing continues (Supp. S2.8).
+3.4. Static-Geometry Adaptation
+To incorporate static obstacles, we train only CSA while
+keeping the pretrained Coarse backbone and the entire
+Guided model frozen.
+Bounded static conditioning.
+Given original condition
+c and static obstacle tokens O, CSA introduces a bounded
+residual:
+˜c = c + ∆c,
+∆c = 0.1 tanh(g) tanh(f(c, O)),
+(7)
+where g is a scalar initialized to zero. This initialization
+ensures exact preservation of the pretrained crowd prior,
+with each residual component bounded in [−0.1, 0.1].
+Route-based CSA training.
+We train CSA using long-
+route supervision, a route-clearance loss, and residual regu-
+larization:
+L = 1
+B
+B
+∑︂
+b=1
+wb (Lroute,b + 0.1Lclear,b) + Lres.
+(8)
+Here, wb denotes scene-balanced weights, Lroute,b is the
+masked route error, and Lclear,b penalizes obstacle margins
+below 0.08 m along the predicted root route. The regular-
+izer Lres = mean[(∆c)2] constrains residual magnitude.
+Crucially, Guided receives no direct static obstacle input;
+obstacle awareness naturally propagates through the adapted
+Coarse route condition.
+5
+
+
+(a) Dynamic crowd: simulation
+(b) Crowd with obstacles: simulation
+(c) Real robot: dynamic crowd
+(d) Real robot: crowd with static obstacles
+Goal direction
+Goal direction
+Goal direction
+Goal (off-screen)
+Goal (off-screen)
+Goal (off-screen)
+Goal
+Goal
+Goal
+Goal
+Goal
+Goal
+Figure 4. Simulation and real-robot navigation. Chronological frames show dynamic crowds (a,c) and crowds with static obstacles (b,d),
+in simulation (top) and on a Unitree G1 (bottom). Green arrows mark schematic goal directions; off-screen goals are labeled.
+Obstacle-aware candidate selection.
+The selector evalu-
+ates static-obstacle clearance along the route and at sampled
+whole-body reference frames. Forward kinematics places
+the robot’s link bounding boxes at sampled short-reference
+frames for comparison with box and cylindrical obstacles.
+Denoting body and route margin deficits as bi and rj, we
+compute an additional static obstacle cost:
+Cstatic = λmax max
+i
+bi+λbody
+1
+|B|
+∑︂
+i
+bi+λroute
+1
+|R|
+∑︂
+j
+rj
+(9)
+where λmax = 200, λbody = 40, and λroute = 30. The
+maximum body-deficit term emphasizes the most severe sam-
+pled overlap, while the mean body and route terms penalize
+distributed margin deficits.
+4. Experiments
+Our experiments investigate five core questions: (1) Can
+STREAM-Nav safely traverse dense reactive crowds with
+fewer contacts while preserving high task completion? (2)
+How do long-horizon route conditioning and reinforcement
+learning contribute to performance? (3) Does CSA improve
+whole-body navigation in mixed crowd–obstacle scenes? (4)
+Why does whole-body motion synthesis outperform conven-
+tional velocity commands in close pedestrian encounters?
+(5) Can STREAM-Nav execute route-guided whole-body
+motion on a physical humanoid in dynamic crowds and
+mixed crowd–obstacle scenes? We evaluate task completion,
+contact frequency, and traversal time. Deployment imple-
+mentation and execution-consistency analyses are provided
+in the supplement.
+4.1. Experimental Setup
+Environments and baselines.
+The evaluation arena spans
+58.50 × 34.79 m across 24 dynamic-crowd tasks (up to
+1,200 pedestrians) and 10 mixed tasks with static obstacles
+(Supp. S2.1). STREAM-Nav receives at most 64 local pedes-
+trian tokens; tasks have a 120 s limit. A frozen Env-HRI
+model induces reactive crowd responses. For the crowd
+suite, we benchmark against ten command-based systems
+pairing five planners (Linear, ORCA, DR-MPC, People as
+Planner, Social Force) with two humanoid trackers (AG-
+ILE, SONIC). We additionally evaluate FLUX [6] and SFM-
+NMPC [25], adapted to G1 through SONIC, on both suites.
+Mixed-scene comparisons also include AGILE+ORCA and
+SONIC+Social Force. Baseline inputs, speed limits, and
+adaptation settings are specified in Supp. S2.4. Notably, Lin-
+ear serves as an unreactive direct-path baseline. Learned
+variants report mean ± sample SD across five independent
+training seeds (120 crowd or 50 mixed episodes).
+Metrics and execution.
+We report goal completion rate,
+fall count, and contact events (≥10 N peak force, combining
+human and obstacle collisions in mixed scenes per 10-task
+suite). Traversal times average successful runs across seeds.
+Simulation decisions occur every 0.2 s of simulated time,
+with physics paused during planning; tracking and physics
+run at 50 and 500 Hz. Hardware timing is described in
+Supp. S2.8.
+4.2. Dynamic-Crowd Navigation
+Figure 4(a) illustrates navigation through dynamic crowds;
+Tab. 1 compares complete systems and the three learned
+variants on this suite.
+Comparison with command-based systems.
+STREAM-
+Nav completes 118/120 episodes (98.33%), with two falls
+and no timeouts. Its mean human-contact count is 50.8%
+lower than AGILE+ORCA, the baseline with the fewest con-
+tacts, which completes 22/24 tasks. Every STREAM-Nav
+seed records fewer contacts than all twelve evaluated base-
+lines. FLUX reaches 23/24 goals with 118 contacts. SFM-
+NMPC reaches 5/24 goals with 473 contacts and 16 timeouts.
+Completion times reflect different successful subsets.
+Route conditioning.
+We remove the Coarse-route input
+to Guided while retaining its robot, crowd, and goal obser-
+vations. Restoring this explicit route condition increases
+6
+
+
+Table 1. Crowd navigation and ablations on 24 tasks. Trackers: AGILE (2026) [31] and SONIC (2026) [16]. The year column identifies
+planners. † denotes G1 adaptations (Supp. S2.4). Baselines report one evaluation; learned variants report mean ± sample SD across five
+independent training seeds. Counts are per suite; contacts have peak force ≥10 N. Times average each method’s successful subset (counts
+in parentheses).
+Method
+Planner
+year
+Reached ↑
+out of 24
+Falls ↓
+Human contacts ↓
+per 24 tasks
+Completion time ↓
+s
+AGILE+Linear
+–
+24/24
+0
+128
+14.4 (24)
+AGILE+ORCA [26]
+2011
+22/24
+0
+59
+38.5 (22)
+AGILE+DR-MPC [7]
+2025
+19/24
+5
+216
+48.3 (19)
+AGILE+People as Planner [12]
+2025
+11/24
+0
+147
+63.6 (11)
+AGILE+Social Force [9]
+1995
+22/24
+2
+75
+38.5 (22)
+SONIC+Linear
+–
+19/24
+5
+136
+12.3 (19)
+SONIC+ORCA [26]
+2011
+15/24
+6
+257
+25.9 (15)
+SONIC+DR-MPC [7]
+2025
+18/24
+4
+461
+78.9 (18)
+SONIC+People as Planner [12]
+2025
+14/24
+6
+291
+51.9 (14)
+SONIC+Social Force [9]
+1995
+22/24
+2
+121
+31.4 (22)
+SONIC+FLUX† [6]
+2026
+23/24
+1
+118
+26.7 (23)
+SONIC+SFM-NMPC† [25]
+2026
+5/24
+3
+473
+25.7 (5)
+SL without route conditioning
+–
+22.6 ± 0.9
+0.8 ± 0.4
+44.8 ± 11.2
+32.4 ± 1.0
+STREAM-Nav initialization (full SL)
+–
+23.4 ± 0.9
+0.6 ± 0.9
+33.2 ± 9.2
+29.0 ± 1.9
+STREAM-Nav (SL + RL)
+–
+23.6 ± 0.5
+0.4 ± 0.5
+29.0 ± 8.7
+28.7 ± 1.3
+task completion from 113/120 to 117/120, reduces mean
+human contacts by 25.9%, and shortens arrival time. These
+results demonstrate the benefit of conditioning short-horizon
+whole-body generation on the proposed long-horizon route.
+Reinforcement Learning Fine-Tuning.
+Starting from
+Full SL, RL reduces mean human contacts by a further 12.7%
+and increases task completion from 117/120 to 118/120. Per-
+seed results and checkpoint-specific force diagnostics are
+provided in the supplement.
+4.3. Static-Obstacle Adaptation
+We evaluate navigation in mixed scenes containing dynamic
+crowds and static obstacles (Tab. 2). Both learned variants
+use the same obstacle-aware selector. Only the adapted
+variant trains CSA, while the Coarse backbone and the entire
+Guided model remain frozen.
+Comparison
+with
+command-based
+baselines.
+AG-
+ILE+ORCA and SONIC+Social Force reach 8/10 and 9/10
+goals, with 31 and 39 combined contacts. FLUX reaches
+9/10 goals with 52 combined contacts, while SFM-NMPC
+reaches 3/10 with 88.
+STREAM-Nav completes all 50
+episodes across five training seeds without falls or timeouts.
+Effect of CSA.
+CSA reduces mean combined contacts
+by 48.9% (from 70.0 ± 46.5 to 35.8 ± 24.6) and mean ar-
+rival time by 14.9% relative to the unadapted model. With
+the downstream selector and tracker held constant, these
+results confirm that modulating long-horizon routes with
+Table 2. Mixed crowd–obstacle navigation on 10 tasks. Report-
+ing, planner years, and † notation follow Table 1. Contacts combine
+robot–pedestrian and robot–static-obstacle events; parenthesized
+counts indicate baseline successes.
+Method
+Reached ↑
+(/10)
+Falls ↓
+Contacts ↓
+Time (s) ↓
+AGILE+ORCA [26]
+8/10
+2
+31
+44.8 (8)
+SONIC+Social Force [9]
+9/10
+1
+39
+20.6 (9)
+SONIC+FLUX† [6]
+9/10
+1
+52
+20.5 (9)
+SONIC+SFM-NMPC†
+[25]
+3/10
+6
+88
+69.4 (3)
+Without CSA
+10.0 ± 0.0
+0
+70.0 ± 46.5 23.8 ± 5.2
+With CSA
+10.0 ± 0.0
+0
+35.8 ± 24.6 20.3 ± 2.3
+static geometry successfully propagates obstacle awareness
+to the frozen whole-body generator, significantly improving
+safety in cluttered spaces. Per-seed evaluations appear in
+Supp. S2.3.
+4.4. Command-Based versus Whole-Body Naviga-
+tion
+We compare AGILE+ORCA (labeled ORCA+AGILE in
+Fig. 5) with a fixed STREAM-Nav checkpoint on six paired
+tasks per scenario. Both systems complete all 18 tasks with-
+out falling.
+Staggered crossings.
+Pedestrians cross successively from
+opposite sides.
+STREAM-Nav reduces human-contact
+events from four to one across six tasks, a 75% reduc-
+7
+
+
+ORCA+AGILE
+STREAM-Nav
+(a) Staggered crossings
+3.6 s
+4.0 s
+4.5 s
+3.6 s
+4.0 s
+4.5 s
+(b) Dynamic gap
+3.1 s
+4.9 s
+5.7 s
+3.1 s
+3.8 s
+4.5 s
+(c) Overtaking with oncoming pedestrians
+3.3 s
+3.7 s
+4.1 s
+3.3 s
+3.7 s
+4.1 s
+Figure 5. Command-based and whole-body navigation. ORCA+AGILE (left) and STREAM-Nav (right). (a) Recorded wrist contact, with
+contact totals over six tasks. (b) Lateral detour versus central passage, marked by schematic arrows. (c) Arm posture across consecutive
+frames.
+tion. Figure 5(a) shows a recorded wrist contact for AG-
+ILE+ORCA and the torso turning and arm retraction used
+by STREAM-Nav during passage.
+Dynamic gaps.
+STREAM-Nav turns its body sideways
+to pass through the central opening between converging
+pedestrians, whereas AGILE+ORCA takes a lateral detour
+(Fig. 5(b)).
+Overtaking with oncoming pedestrians.
+When overtak-
+ing amid oncoming traffic, STREAM-Nav maintains a con-
+tinuous stride with natural, alternating arm swing. AG-
+ILE+ORCA keeps its arms largely fixed (Fig. 5(c)).
+4.5. Real-Robot Evaluation
+We deploy STREAM-Nav on a Unitree G1 in crowds with
+and without static obstacles (Fig. 4(c,d)). Pedestrians walk
+naturally across and toward the robot’s heading at speeds
+of approximately 0.8–1.2 m/s. The inputs are onboard Li-
+DAR point clouds, aligned proprioception, and a global goal
+(Supp. S2.8). A local RTX 4090 plans asynchronously while
+the 50 Hz tracker executes the installed reference. Each up-
+date passes a handoff check. We use the handheld controller
+only to start the trial or trigger an emergency stop.
+5. Conclusion
+We presented STREAM-Nav, a two-stage conditional flow
+matching framework that uses long-horizon routes to guide
+short-horizon whole-body motion. Across five independent
+training seeds, STREAM-Nav completes 118/120 crowd-
+navigation tasks and reduces mean human contacts by 50.8%
+relative to AGILE+ORCA. In mixed crowd–obstacle scenes,
+STREAM-Nav with CSA achieves 50/50 completions and re-
+duces mean combined human and static-obstacle contacts by
+48.9% relative to the unadapted model. Unitree G1 deploy-
+ments demonstrate navigation in both settings. Hardware
+navigation remains constrained by LiDAR coverage and
+observation age; future work will reduce planning latency,
+broaden 3D perception, and address non-planar terrain.
+LLM usage statement.
+ChatGPT/Codex assisted with
+consolidating author-provided material, language editing,
+reference metadata checks, editable figure layouts, schematic
+pose artwork, and LATEX preparation. It did not generate ex-
+perimental results or fabricate references.
+8
+
+
+References
+[1] Amir Bar, Gaoyue Zhou, Danny Tran, Trevor Darrell, and
+Yann LeCun. Navigation world models. In 2025 IEEE/CVF
+Conference on Computer Vision and Pattern Recognition
+(CVPR), pages 15791–15801. IEEE, 2025.
+[2] Changan Chen, Yuejiang Liu, Sven Kreiss, and Alexandre
+Alahi. Crowd-robot interaction: Crowd-aware robot navi-
+gation with attention-based deep reinforcement learning. In
+2019 international conference on robotics and automation
+(ICRA), pages 6015–6022. IEEE, 2019.
+[3] Changan Chen, Sha Hu, Payam Nikdel, Greg Mori, and Mano-
+lis Savva. Relational graph learning for crowd navigation.
+In 2020 IEEE/RSJ International Conference on Intelligent
+Robots and Systems (IROS), pages 10007–10013. IEEE, 2020.
+[4] Yu Fan Chen, Miao Liu, Michael Everett, and Jonathan P
+How. Decentralized non-communicating multiagent collision
+avoidance with deep reinforcement learning. In 2017 IEEE
+international conference on robotics and automation (ICRA),
+pages 285–292. IEEE, 2017.
+[5] Cheng Chi, Zhenjia Xu, Siyuan Feng, Eric Cousineau, Yilun
+Du, Benjamin Burchfiel, Russ Tedrake, and Shuran Song.
+Diffusion policy: Visuomotor policy learning via action dif-
+fusion. The International Journal of Robotics Research, 44
+(10-11):1684–1704, 2025.
+[6] Zeying Gong, Yangyi Zhong, Yiyi Ding, Tianshuai Hu,
+Guoyang Zhao, Lingdong Kong, Rong Li, Jiadi You, and Jun-
+wei Liang. FLUX: Accelerating cross-embodiment generative
+navigation policies via rectified flow and static-to-dynamic
+learning. In IEEE/RSJ International Conference on Intelligent
+Robots and Systems (IROS), 2026.
+[7] James R Han, Hugues Thomas, Jian Zhang, Nicholas Rhine-
+hart, and Timothy D Barfoot. DR-MPC: Deep residual model
+predictive control for real-world social navigation. IEEE
+Robotics and Automation Letters, 10(4):4029–4036, 2025.
+[8] Tairan He, Zhengyi Luo, Wenli Xiao, Chong Zhang, Kris
+Kitani, Changliu Liu, and Guanya Shi. Learning human-
+to-humanoid real-time whole-body teleoperation. In 2024
+IEEE/RSJ International Conference on Intelligent Robots and
+Systems (IROS), pages 8944–8951, 2024.
+[9] Dirk Helbing and Peter Molnar. Social force model for pedes-
+trian dynamics. Physical review E, 51(5):4282, 1995.
+[10] Michael Janner, Yilun Du, Joshua B Tenenbaum, and Sergey
+Levine. Planning with diffusion for flexible behavior synthe-
+sis. arXiv preprint arXiv:2205.09991, 2022.
+[11] Anqi Li, Yuxin Chen, Zhaobo Li, Zhuo Cao, Junli
+Ren, Masayoshi Tomizuka, and Dhruv Shah.
+TANGO:
+Humanoid navigation in cluttered environments with a
+whole-body vision-language-action model. arXiv preprint
+arXiv:2609.09158, 2026.
+[12] Yuwen Liao, Xinhang Xu, Ruofei Bai, Yizhuo Yang, Muqing
+Cao, Shenghai Yuan, and Lihua Xie. Following is all you
+need: Robot crowd navigation using people as planners. IEEE
+Robotics and Automation Letters, 2025.
+[13] Yaron Lipman, Ricky TQ Chen, Heli Ben-Hamu, Maximilian
+Nickel, and Matt Le. Flow matching for generative modeling.
+arXiv preprint arXiv:2210.02747, 2022.
+[14] Shuijing Liu, Peixin Chang, Weihang Liang, Neeloy
+Chakraborty, and Katherine Driggs-Campbell. Decentralized
+structural-rnn for robot crowd navigation with deep reinforce-
+ment learning. In 2021 IEEE international conference on
+robotics and automation (ICRA), pages 3517–3524. IEEE,
+2021.
+[15] Zhengyi Luo, Jinkun Cao, Kris Kitani, Weipeng Xu, et al.
+Perpetual humanoid control for real-time simulated avatars.
+In Proceedings of the IEEE/CVF International Conference
+on Computer Vision, pages 10895–10904, 2023.
+[16] Zhengyi Luo, Ye Yuan, Tingwu Wang, Chenran Li, Fernando
+Casta˜neda, Sirui Chen, Zi-Ang Cao, Jiefeng Li, David Minor,
+Qingwei Ben, et al. SONIC: Supersizing motion tracking for
+natural humanoid whole-body control. Science Robotics, 11
+(117):eaed4592, 2026.
+[17] Xue Bin Peng, Pieter Abbeel, Sergey Levine, and Michiel
+Van de Panne. DeepMimic: Example-guided deep reinforce-
+ment learning of physics-based character skills. ACM Trans-
+actions On Graphics (TOG), 37(4):1–14, 2018.
+[18] Xue Bin Peng, Ze Ma, Pieter Abbeel, Sergey Levine, and
+Angjoo Kanazawa. AMP: Adversarial motion priors for styl-
+ized physics-based character control. ACM Transactions on
+Graphics (ToG), 40(4):1–20, 2021.
+[19] Xue Bin Peng, Yunrong Guo, Lina Halper, Sergey Levine,
+and Sanja Fidler. ASE: Large-scale reusable adversarial skill
+embeddings for physically simulated characters. ACM Trans-
+actions On Graphics (TOG), 41(4):1–17, 2022.
+[20] Allen Ren, Justin Lidard, Lars Ankile, Anthony Simeonov,
+Pulkit Agrawal, Anirudha Majumdar, Benjamin Burchfiel,
+Hongkai Dai, and Max Simchowitz. Diffusion policy pol-
+icy optimization. In International Conference on Learning
+Representations, pages 77288–77329, 2025.
+[21] Sepehr Samavi, James R Han, Florian Shkurti, and Angela P
+Schoellig. SICNav: Safe and interactive crowd navigation
+using model predictive control and bilevel optimization. IEEE
+Transactions on Robotics, 41:801–818, 2024.
+[22] John Schulman, Filip Wolski, Prafulla Dhariwal, Alec Rad-
+ford, and Oleg Klimov. Proximal policy optimization algo-
+rithms. arXiv preprint arXiv:1707.06347, 2017.
+[23] Abdulaziz Shamsah, Krishanu Agarwal, Nigam Katta, Abi-
+rath Raju, Shreyas Kousik, and Ye Zhao. Socially acceptable
+bipedal robot navigation via social zonotope network model
+predictive control. IEEE Transactions on Automation Science
+and Engineering, 22:10130–10148, 2025.
+[24] Antareep Singha, Laksh Nanwani, Mathew P Mathai, Samkit
+Jain, Phani Teja Singamaneni, Arun Kumar Singh, and
+K Madhava Krishna.
+Crowd-FM: learned optimal selec-
+tion of conditional flow matching-generated trajectories for
+crowd navigation. In 2026 IEEE International Conference on
+Robotics and Automation (ICRA), pages 6573–6580. IEEE,
+2026.
+[25] Stefano Trepella, Andrea Ostuni, Mauro Martini, Pablo
+Pueyo, No´e P´erez-Higueras, Marcello Chiaberge, Fernando
+Caballero, and Luis Merino. Navigating the crowd: Non-
+linear MPC with social forces dynamics for human-aware
+robot navigation. In IEEE/RSJ International Conference on
+Intelligent Robots and Systems (IROS), 2026.
+9
+
+
+[26] Jur Van Den Berg, Stephen J Guy, Ming Lin, and Dinesh
+Manocha. Reciprocal n-body collision avoidance. In Robotics
+research: the 14th international symposium ISRR, pages 3–19.
+Springer, 2011.
+[27] Weizhuo Wang, Yanjie Ze, C Karen Liu, and Monroe
+Kennedy. Learning humanoid navigation from human data.
+IEEE Robotics and Automation Letters, 2026.
+[28] Sirui Xu, Hung Yu Ling, Yu-Xiong Wang, and Liang-Yan
+Gui. InterMimic: Towards universal whole-body control for
+physics-based human-object interactions. In 2025 IEEE/CVF
+Conference on Computer Vision and Pattern Recognition
+(CVPR), pages 12266–12277. IEEE, 2025.
+[29] Ye Yuan, Jiaming Song, Umar Iqbal, Arash Vahdat, and Jan
+Kautz. PhysDiff: Physics-guided human motion diffusion
+model. In 2023 IEEE/CVF International Conference on Com-
+puter Vision (ICCV), pages 15964–15975. IEEE, 2023.
+[30] Tonghe Zhang, Chao Yu, Sichang Su, and Yu Wang. Rein-
+Flow: Fine-tuning flow matching policy with online reinforce-
+ment learning. Advances in Neural Information Processing
+Systems, 38:106282–106319, 2025.
+[31] Huihua Zhao, Rafael Cathomen, Lionel Gulich, Wei Liu,
+Efe Arda Ongan, Michael Lin, Shalin Jain, Soha Pouya,
+and Yan Chang. AGILE: A comprehensive workflow for
+humanoid loco-manipulation learning, 2026.
+[32] Wei Zhu, Abirath Raju, Abdulaziz Shamsah, Anqi Wu, Seth
+Hutchinson, and Ye Zhao. EmoBipedNav: Emotion-aware
+social navigation for bipedal robots with deep reinforcement
+learning. IEEE/ASME Transactions on Mechatronics, 2026.
+[33] Yufei Zhu, Shih-Min Yang, Martin Magnusson, and Allan
+Wang. HiCrowd: Hierarchical crowd flow alignment for
+dense human environments. arXiv preprint arXiv:2602.05608,
+2026.
+10
+
+
+STREAM-Nav: Two-Stage Route-Guided Generation of Whole-Body Motion
+for Humanoid Navigation in Dynamic Crowds
+Supplementary Material
+S1. Additional Method Details
+S1.1. Observation and Target Construction
+Sections 3.1–3.3 define the observation and paired targets.
+We detail both representations below.
+Robot proprioceptive state.
+The full proprioceptive obser-
+vation st ∈R203 concatenates states from three consecutive
+timestamps (t, t −0.1 s, t −0.2 s) with the planar unit goal
+direction:
+st =
+[︁
+¯st, ¯st−0.1, ¯st−0.2, ˆgt
+]︁⊤∈R203,
+(S1)
+where ˆgt ∈R2 is the normalized unit vector pointing toward
+the target in the robot root frame. Each 67-dimensional
+instantaneous state ¯st comprises:
+1. 29 joint positions q ∈R29;
+2. 29 joint velocities ˙q ∈R29;
+3. 3D gravity vector projected into the pelvis frame groot ∈
+R3;
+4. 3D angular velocity ωroot ∈R3;
+5. 3D root linear velocity vroot ∈R3.
+Global coordinates, goal distance, and elapsed/remaining
+episode times are strictly excluded from st to ensure
+translation-invariant policy execution.
+Local crowd tokenization.
+The local crowd is tokenized
+into Pt ∈R64×11. Each token corresponds to a pedestrian i
+and contains:
+P (i)
+t
+=
+[︁
+∆p(i)
+xy, v(i)
+xy, r(i), τ (i)
+cpa,
+d(i)
+cpa, v(i)
+close, h(i), w(i), d(i)]︁
+,
+(S2)
+representing relative 2D position ∆pxy, relative 2D velocity
+vxy, radial radius r, time-to-closest-point-of-approach τcpa,
+gap at closest approach dcpa, closing speed vclose, and 3D
+bounding dimensions (height h, width w, depth d). The
+token set prioritizes up to 48 neighbors within 5 m and 16
+risk-ranked pedestrians within 10 m based on closing veloc-
+ity and predicted intrusion.
+Supervised target pairing.
+For each start time t, the
+short target samples the references actually submitted to the
+tracker at t, t + 0.1, . . . , t + 1.1 s. Joint positions come from
+logged reference.q; reference velocities are computed
+by finite differences at 0.1 s intervals. Submitted root orien-
+tations are expressed relative to the actual robot orientation
+at t. These samples concatenate the references that become
+active across subsequent replanning decisions, rather than
+the entire prediction generated at t. Windows remain within
+one task and one continuous trajectory segment; unsubmitted
+future references are not fabricated.
+The long target is constructed from the actual root path
+of the same closed-loop continuation. Center-of-mass posi-
+tions are reconstructed from recorded link poses and URDF
+link masses. We sample 16 nodes along planar arc length,
+using at most 6 s of future execution and 3 m of travel, and
+retain each node’s orientation and arrival timestamp. Un-
+available route labels are masked. The paired targets share
+their starting condition and rollout, while the realized long
+path incorporates later replanning, tracking deviations, and
+environmental responses.
+S1.2. Data Generation and Training Details
+Each Transformer in Coarse and Guided has hidden dimen-
+sion 256, 6 layers, and 8 attention heads. Coarse and Guided
+initial latents share fixed sampling seeds; repeated current-
+pose references provide coordinate anchoring.
+Candidate residual optimization.
+Candidate whole-body
+seeds are refined using bounded joint optimization. Let aseed
+denote an initial kinematic seed. We optimize a residual ∆a
+bounded by ∥∆a∥∞≤0.15 rad to minimize:
+Lopt = Ltrack(aseed+∆a)+0.5Lself coll+1.2Lcrowd clear,
+(S3)
+where Lself coll penalizes inter-link bounding sphere pen-
+etrations, and Lcrowd clear penalizes proximity to reactive
+pedestrian cylinders within a 1.2 m envelope.
+Data admission criterion.
+A recorded rollout is admitted
+into the training dataset only if:
+1. The robot reaches the goal threshold (≤0.4 m) within
+the 120 s time limit without falling;
+2. Forward-kinematics checks confirm zero body self-
+collisions;
+3. Peak physical contact force between the robot and any
+pedestrian remains strictly below 10 N throughout the
+episode.
+Guided loss weights.
+Let eg,short
+j,d
+denote normalized end-
+point error at short-reference frame j and coordinate d. The
+11
+
+
+short-reference loss is
+Lg
+short = 1
+14
+11
+∑︂
+j=0
+aj
+(︄
+1
+64
+64
+∑︂
+d=1
+(eg,short
+j,d
+)2
+)︄
+,
+(S4)
+where a0 = a1 = 2 and aj = 1 for j = 2, . . . , 11. These
+weights act directly on framewise squared errors.
+Let ˆqj,d and q∗
+j,d be predicted and target joint positions
+after denormalization. Define ∆qj,d = qj+1,d −qj,d. Joint-
+increment matching uses
+Linc =
+1
+11 · 29
+10
+∑︂
+j=0
+29
+∑︂
+d=1
+(︃∆ˆqj,d −∆q∗
+j,d
+sd
+)︃2
+,
+(S5)
+where sd = max( 1
+12
+∑︁11
+j=0 σtrain
+j,d , 0.05) is the per-joint
+scale obtained from the target normalization statistics. Its
+coefficient is 0.3. The loss matches changes in reference
+joint positions across adjacent frames.
+S1.3. Candidate-Set Reinforcement Learning De-
+tails
+Let Zt collect the recorded stochastic transitions of all K =
+16 candidates, with initial Gaussian latents x0 ∼N(0, I).
+The conditional chain log-likelihood is:
+log πθ(Zt | ot, x0)
+=
+16
+∑︂
+k=1
+11
+∑︂
+j=0
+[︂
+log pθc(xc,k
+j+1 | xc,k
+j , ot)
++ log pθg(xg,k
+j+1 | xg,k
+j
+, ot, ℓc,k
+t )
+]︂
+.
+(S6)
+Guided likelihoods are evaluated using the recorded Coarse
+routes ℓc,k
+t
+generated at step t.
+Advantage normalization and reward scaling.
+The
+undiscounted return-to-go is Gt = ∑︁T −1
+u=t ru. We apply
+the fixed transformation ˜Gt = (Gt −100)/100 to rescale
+the critic’s regression targets. The critic Vϕfit minimizes
+the mean squared error against ˜Gt. Advantages ˜Gt −Vϕfit
+are standardized over the full collected batch before actor
+optimization.
+Anchor loss and update acceptance.
+The anchor con-
+strains Coarse endpoint predictions relative to the frozen
+supervised Coarse model. For a collected batch of B deci-
+sions, K = 16 candidates, and J = {0, 6, 11}, define
+∆fbkj = fθc(xc,k
+b,j , j/12, ob)
+−fθSL(xc,k
+b,j , j/12, ob).
+(S7)
+Both models are evaluated on the same recorded chain states.
+Their outputs are normalized 976-dimensional endpoints
+containing both short-reference and long-route coordinates.
+We use
+Lanchor =
+∑︁B
+b=1
+∑︁K
+k=1
+∑︁
+j∈J ∥∆fbkj∥2
+2
+BK|J | 976
+,
+Lactor = LPPO + 1.0Lanchor,
+(S8)
+where LPPO is the negative clipped surrogate. The critic is
+optimized separately.
+For the joint chain log-ratio δb
+=
+log πθ(Zb) −
+log πbeh(Zb), update acceptance uses
+ˆ︁k3 = 1
+B
+B
+∑︂
+b=1
+[exp(δb) −1 −δb] ≤0.005.
+(S9)
+The check covers the complete collected batch.
+Seven
+backtracking scales, 1, 1/2, 1/4, 1/8, 1/16, 1/32, 1/64, are
+tested against this criterion. This is an empirical batch-mean
+constraint on the joint sampling distribution.
+S1.4. Static-Geometry Adaptation Details
+The Coarse-stage static-geometry adapter (CSA) receives at
+most four masked static-obstacle tokens, each with 11 coordi-
+nates encoding obstacle center, full dimensions, orientation,
+type, and presence in the robot-yaw frame.
+Route-clearance supervision.
+We denormalize the pre-
+dicted long route, extract the planar root positions at its 16
+nodes, and subtract the first predicted root position. The
+resulting 15 segments are sampled by linear interpolation at
+fractions {0.25, 0.5, 0.75, 1.0}, yielding at most 60 points.
+The initial route point is not sampled separately. A segment
+contributes only when both endpoints have valid recorded
+XY labels.
+For each sampled point pi, the disk clearance to the near-
+est valid obstacle is:
+di = min
+o∈O [SDFo(pi) −R] ,
+R = 0.35 m.
+(S10)
+We use the planar signed distance to an oriented rectangle
+for box obstacles and to a circular cross-section for cylinders.
+With safety margin m = 0.08 m, the pointwise quadratic
+penalty is:
+ℓi =
+[︃max(m −di, 0)
+R + m
+]︃2
+.
+(S11)
+Valid points receive equal weight, giving the window loss
+Lclear =
+∑︁60
+i=1 viℓi
+max(∑︁60
+i=1 vi,1).
+This loss supervises a planar disk approximation of the
+root route. Articulated body geometry is evaluated separately
+during candidate selection.
+12
+
+
+Articulated obstacle collision checks.
+For candidate se-
+lection in mixed scenes, the selector evaluates 31 oriented
+bounding boxes (OBBs) representing the robot’s physical
+links via forward kinematics over the initial 0.6 s reference
+window (j = 0, . . . , 5). Let B(m)
+robot denote the m-th link
+box and B(n)
+obs denote a static box obstacle. Separation is
+verified using the Separating Axis Theorem (SAT) across the
+15 candidate axes:
+dbox(Br, Bo) = max
+u∈A
+(︂
+|pro · u| −
+∑︂
+k
+r(k)
+r |u(k)
+r
+· u|
+−
+∑︂
+l
+r(l)
+o |u(l)
+o · u|
+)︂
+,
+(S12)
+where A = {u(k)
+r } ∪{u(l)
+o } ∪{u(k)
+r
+× u(l)
+o }. For cylindrical
+obstacles of radius rcyl and height hcyl, we compute an ana-
+lytic lower bound on separation using the support function
+hK(u) = maxx∈K(x · u):
+dcyl(Br, C) ≥max
+∥u∥=1
+(︂
+prc·u−hBr(u)−hC(−u)
+)︂
+. (S13)
+The resulting geometric margins contribute to the body-
+clearance cost at the evaluated reference frames. These
+sampled checks do not certify collision-free continuous mo-
+tion.
+S2. Additional Experimental Protocols
+S2.1. Crowd Fields and Evaluation Records
+The evaluation arena spans 58.50 m × 34.79 m (total area
+2035.2 m2). Figure S1 shows the four crowd populations
+and the mixed scene with static obstacles. The crowd suite
+consists of 24 distinct tasks:
+• 4 crowd-free baseline controls (different initial robot head-
+ings);
+• 4 tasks with 400 pedestrians (mean global density
+0.197 ped/m2);
+• 8 tasks with 800 pedestrians (mean global density
+0.393 ped/m2);
+• 8 tasks with 1,200 pedestrians (mean global density
+0.590 ped/m2).
+Start-to-goal straight-line distance is set to nominal 14.0 m
+for crowd tasks and 12.0 m for mixed obstacle scenes, with
+a strict 120 s timeout. Global population defines the gener-
+ated trajectory field; the local physics simulation window
+dynamically activates pedestrians within 7 m of the robot
+and deactivates them beyond 8 m.
+Simulation clock synchronization.
+PhysX advances at
+500 Hz and the tracker at 50 Hz. High-level decisions occur
+every 0.2 s of simulated time. Physics pauses during policy
+inference, so this schedule specifies the simulation control
+protocol rather than wall-clock planning throughput.
+S2.2. Five-Seed Crowd-Navigation Evaluation
+Table S1 reports all 15 evaluations underlying the crowd
+statistics across five independent training seeds (denoted
+as Seeds 1–5). Each model is evaluated on the same 24
+tasks and contact criterion. sl null removes the Coarse-
+route condition from Guided; sl full is the full supervised
+initialization; SL+RL corresponds to full STREAM-Nav.
+For a per-seed metric xs, we compute ¯x = 1
+5
+∑︁5
+s=1 xs
+and sample SD
+√︂
+1
+4
+∑︁5
+s=1(xs −¯x)2. Contact and failure
+counts cover all 24 tasks. Arrival time first averages suc-
+cessful episodes within each seed, then averages these five
+means equally. The supplied times have 0.01 s precision.
+The 120 episodes per variant repeat a common task suite
+across trained models and are not 120 independent training
+runs.
+S2.3. Five-Seed CSA Evaluation
+The two mixed-scene variants use the same ten tasks and
+obstacle-aware selector for each training seed (Seeds 1–5).
+The unadapted model receives no CSA training. The adapted
+model trains only CSA with the supervised objective in
+Eq. (8) of the main paper; the Coarse backbone and the
+complete Guided model remain frozen.
+Table S2 gives all ten evaluation records across the five
+seeds. Combined contacts sum robot–human and robot–
+static-obstacle events. All runs complete ten tasks without
+falling or timing out, so arrival times use all ten episodes.
+Contact totals across five seeds are 350 without CSA and
+179 with CSA (a 48.9% reduction).
+S2.4. Command-Based System Implementations
+Linear and ORCA use fixed CrowdNav/RVO2 implementa-
+tions. DR-MPC uses an external repository with a frozen
+checkpoint. People as Planner is a local port of the official
+scoring and control logic, and Social Force is an established
+social-force implementation. AGILE and SONIC serve as
+the low-level trackers; DR-MPC retains unicycle base com-
+mands.
+For the crowd-navigation benchmark, each of the five
+planners is evaluated with both AGILE and SONIC across
+the 24 tasks. For the mixed-scene benchmark, represen-
+tative systems (AGILE+ORCA and SONIC+Social Force)
+are evaluated across all ten mixed tasks. In mixed scenes,
+static obstacles are incorporated into each planner’s obstacle
+model: ORCA treats static obstacles as fixed linear con-
+straint boundaries with nominal robot-disk clearance, while
+Social Force introduces repulsive force potentials centered
+on static geometry with equivalent safety margins. Both
+command-based systems execute under the same 120 s task
+limit and termination criteria as STREAM-Nav.
+13
+
+
+(a) Crowd-free
+0.3 s
+1.7 s
+3.1 s
+(b) 400 pedestrians
+0.5 s
+3.5 s
+11.0 s
+(c) 800 pedestrians
+10.5 s
+23.0 s
+30.5 s
+(d) 1,200 pedestrians
+0.5 s
+6.5 s
+14.5 s
+(e) 400 pedestrians with static obstacles
+2.6 s
+10.8 s
+15.5 s
+GOAL
+GOAL
+GOAL
+Robot waist
+Robot waist
+Robot waist
+Figure S1. Evaluation scene categories. Each row shows chronological simulation frames: (a) crowd-free, (b) 400 pedestrians, (c) 800
+pedestrians, (d) 1,200 pedestrians, and (e) 400 pedestrians with static obstacles. The robot is white; timestamps show video playback time.
+FLUX and SFM-NMPC adaptations.
+We evaluate the
+official FLUX policy and SFM-NMPC solver on G1 through
+the frozen SONIC native velocity interface. Each fixed base-
+line runs once on each of the 24 crowd tasks and 10 mixed
+tasks. These are G1 adaptations, not reproductions of the
+authors’ original robot platforms. Their sensor access and
+native speed limits differ. Parameters remain fixed during
+evaluation on the recorded scenario set.
+FLUX uses rendered RGB-D from a torso-mounted 640×
+360 camera and a camera-relative goal, without privileged
+pedestrian or static-object states. Eight observations are
+spaced by 0.2 s. The official flux v1 checkpoint generates
+16 candidates with five generation steps. Its MPC uses a 15-
+step horizon at 0.1 s, a desired/maximum speed of 0.5 m/s,
+and a maximum angular rate of 0.5 rad/s.
+SFM-NMPC receives the current privileged planar po-
+14
+
+
+Table S1. Crowd-navigation results for five independent training seeds. Each row reports outcomes and contact events (peak force ≥10 N)
+across 24 tasks for one seed. Arrival time is the mean over the episodes in which that model reached the goal.
+Model
+Training seed
+Evaluated
+Reached
+Falls
+Timeouts
+Contacts
+Time (s)
+SL w/o route condition
+Seed 1
+24/24
+21
+1
+2
+64
+32.43
+Seed 2
+24/24
+23
+1
+0
+40
+32.57
+Seed 3
+24/24
+23
+0
+1
+45
+31.67
+Seed 4
+24/24
+23
+1
+0
+37
+31.21
+Seed 5
+24/24
+23
+1
+0
+38
+33.93
+Full SL
+Seed 1
+24/24
+22
+2
+0
+47
+25.68
+Seed 2
+24/24
+24
+0
+0
+25
+29.87
+Seed 3
+24/24
+24
+0
+0
+37
+30.24
+Seed 4
+24/24
+23
+1
+0
+32
+30.36
+Seed 5
+24/24
+24
+0
+0
+25
+28.84
+SL + RL
+Seed 1
+24/24
+23
+1
+0
+43
+28.77
+Seed 2
+24/24
+23
+1
+0
+22
+27.54
+Seed 3
+24/24
+24
+0
+0
+32
+30.82
+Seed 4
+24/24
+24
+0
+0
+23
+28.27
+Seed 5
+24/24
+24
+0
+0
+25
+28.11
+Table S2. CSA evaluation across five independent training seeds. For each seed, arrival time is the mean over all ten successful episodes.
+Contacts include robot–pedestrian and robot–static-obstacle events. Both variants use the same obstacle-aware selector.
+Model
+Training seed
+Reached
+Falls
+Timeouts
+Combined contacts
+Time (s)
+Without CSA
+Seed 1
+10/10
+0
+0
+70
+25.12
+Seed 2
+10/10
+0
+0
+119
+29.99
+Seed 3
+10/10
+0
+0
+25
+19.49
+Seed 4
+10/10
+0
+0
+114
+26.97
+Seed 5
+10/10
+0
+0
+22
+17.41
+With CSA
+Seed 1
+10/10
+0
+0
+13
+18.37
+Seed 2
+10/10
+0
+0
+61
+22.98
+Seed 3
+10/10
+0
+0
+64
+22.63
+Seed 4
+10/10
+0
+0
+19
+18.28
+Seed 5
+10/10
+0
+0
+22
+19.04
+sitions and velocities of the three nearest pedestrians. The
+tested social defaults configuration is an adaptation
+rather than an author-validated paper preset. The native
+solver uses an 18-step horizon and at most 40 iterations; de-
+sired/maximum forward speed is 0.6 m/s, minimum speed is
+−0.2 m/s, and maximum angular rate is 1.4 rad/s. Proxemics,
+social-work, angle, path-alignment, and path-following
+critics are enabled; the crossing critic and the separate
+use collision detection switch are disabled. In
+mixed scenes, known static geometry forms a 6 × 6 m local
+costmap at 0.05 m resolution with 0.35 m footprint inflation.
+A visibility route uses a 0.45 m margin and 0.05 m sampling.
+Crowd-only tasks use an empty static costmap and a direct
+goal route.
+The adaptations retain their recorded goal, fall, and time-
+out outcomes, including all contacts from unsuccessful
+episodes. FLUX records 49 human and three static-object
+contacts in mixed scenes; SFM-NMPC records 85 and three.
+SFM-NMPC times out in 16 crowd tasks and one mixed
+task; FLUX has no timeouts. Mean arrival times use each
+method’s successful subset and therefore do not establish a
+paired speed comparison. Planning pauses physics at 5 Hz
+of simulation time, with 50 Hz tracking and 500 Hz physics.
+S2.5. Measurement Rules
+For all systems, goal completion uses the recorded
+goal reached terminal state (∥proot −pgoal∥2 ≤0.4 m);
+falls follow the threshold on pelvis pitch/roll tilt (> 45◦)
+or height drops (< 0.45 m). For each pedestrian or static
+obstacle, we group consecutive positive-force samples from
+contact with the robot whenever the gap between samples is
+at most 100 ms. We count each group once if its peak force
+reaches 10 N. In mixed scenes, the combined count sums
+pedestrian and static-obstacle events.
+15
+
+
+Table S3. Simulation RMSE for the supervised crowd model and
+the earlier V2 obstacle-adapted model. Root XY error covers the
+executed route prefix (up to 0.2 s).
+Metric
+Crowds
+Mixed scenes
+Episodes
+24
+10
+Aligned control ticks
+34,581
+13,008
+Joint position q (rad)
+0.0635
+0.0738
+Joint velocity ˙q (rad/s)
+1.0115
+1.1071
+Root orientation (rad)
+0.0596
+0.0709
+Root XY prefix error (cm)
+2.31
+2.42
+S2.6. Execution Consistency
+We measure execution consistency using recorded simula-
+tions from two earlier supervised models. These recordings
+cover 24 crowd tasks with the supervised crowd checkpoint
+and 10 mixed tasks with the V2 obstacle-adapted checkpoint.
+At each control tick, we align the measured state immedi-
+ately before control with the reference submitted at the same
+timestamp. Omitting the first tick of each episode leaves
+47,589 aligned samples.
+Table S3 reports joint and orientation tracking errors
+pooled over aligned samples. For route consistency, we
+compare the measured planar root position with the selected
+route in world coordinates until the next replan or episode
+termination, at most 0.2 s after each decision. Root-position
+RMSE over these prefixes is 2.31 cm in crowds and 2.42 cm
+in mixed scenes.
+S2.7. Additional Training-Stage Diagnostics
+Table S4 compares the full SL and SL + RL checkpoints
+for Seed 5 in Table S1 on the same 24 crowd tasks. Both
+record 25 human-contact events. Across these tasks, the
+time integral of the global maximum contact force above the
+10 N threshold decreases from 683.59 to 559.57 N s after RL
+fine-tuning (18.1%).
+Table S4. Force-integral diagnostics for the paired Seed 5 check-
+points across 24 crowd tasks.
+Diagnostic
+Value
+Initialization force integral (N s)
+683.588
+STREAM-Nav force integral (N s)
+559.569
+Tasks with lower / higher / unchanged integral
+4 / 1 / 19
+S2.8. Hardware Implementation
+Ethics review and participant consent.
+We treated the
+hardware trials as an evaluation of the robot’s navigation
+performance and therefore did not submit the protocol to
+an institutional review board or equivalent body. Before the
+trials, participants gave verbal consent to take part and to
+be recorded. Their consent also covered the use of face-
+blurred images in the paper and face-blurred footage in the
+supplementary video.
+LiDAR representation and input replacement.
+Three
+consecutive MID360 scans, acquired at approximately t −
+0.2, t −0.1, and t seconds, are transformed into the cur-
+rent body frame using calibrated extrinsics, body poses, and
+odometry. Sensor-centered range cropping and fixed angular
+masks remove out-of-range returns and reflections from the
+robot’s head frame. Each scan is rasterized into an 80 × 80
+bird’s-eye-view grid with 0.2 m cells and three channels:
+clipped and normalized log point count, maximum normal-
+ized height, and valid-return presence. Stacking the three
+grids produces a 9 × 80 × 80 tensor. The 16 × 16 m array
+footprint is distinct from the effective sensing coverage after
+cropping and masking; a cell without returns is not labeled
+as free space.
+Coarse and Guided use separate LiDAR encoders, each
+producing 64 environment tokens that replace those encoded
+from the privileged 64×11 pedestrian input. Each generator
+concatenates these tokens with three robot-state history to-
+kens and one goal token; Guided additionally receives the 16
+Coarse route tokens. The hardware policy uses no privileged
+pedestrian tokens and requires no intermediate detection of
+64 pedestrians.
+Runtime.
+A local workstation with an RTX 4090 runs
+Coarse, Guided, and candidate selection across 16 pairs. The
+frozen SONIC tracker runs on the CPU via C++ ONNX
+Runtime 1.22.1 at 50 Hz. Unitree SDK2 publishes motor
+commands at 500 Hz over native Ethernet.
+Asynchronous planning and reference handoff.
+The run-
+time permits at most one planning task in flight. While
+inference runs, the 50 Hz tracker follows the installed refer-
+ence and the 500 Hz command-publishing loop runs indepen-
+dently. A new result is screened together with a transition to
+a future handoff time; the previous reference remains active
+until that handoff.
+If the planned handoff is missed, the runtime postpones
+it and rechecks the transition and candidate once, provided
+sufficient prediction horizon remains.
+The result is rejected if this second handoff is missed,
+the remaining horizon is insufficient, the goal or coordinate
+origin has changed, or the installed-reference version is no
+longer valid. The previous reference is executed only over
+its checked remainder, followed by a predefined braking or
+holding segment.
+Postponed screening reuses the original candidates and
+observations. The reference-update interval measures the
+time between consecutive reference activations, whereas
+observation age measures the delay from the observation
+16
+
+
+timestamp to the corresponding reference activation. These
+quantities distinguish update frequency from the freshness
+of the information used to plan.
+S2.9. Structured Interaction Evaluation
+The structured benchmark in Sec. 4.4 evaluates six paired
+configurations per family across three scenarios. We use one
+fixed crowd-navigation STREAM-Nav checkpoint (trained
+with Seed 1) throughout all 18 tasks. Each pair starts from
+the same configuration; pedestrian trajectories subsequently
+respond to the robot through Env-HRI. This benchmark is
+separate from the five-training-seed evaluation in Table S1.
+Table S5 reports the complete benchmark, including con-
+figurations absent from the illustrative videos. Both systems
+reach every goal without falling or timing out. As summa-
+rized in Table S5, STREAM-Nav reduces contacts from 4
+to 1 in staggered crossings and achieves comparable arrival
+times while producing natural, active arm retraction.
+Table S5. Complete structured-interaction results. Each entry lists
+AGILE+ORCA / STREAM-Nav. Both systems complete all six
+tasks in each row. Time is the mean arrival time in seconds.
+Scenario
+Human contacts
+Time (s)
+Staggered crossings
+4 / 1
+11.34 / 10.65
+Dynamic gaps
+0 / 1
+11.17 / 10.89
+Overtaking / oncoming
+0 / 0
+11.05 / 10.91
+S2.10. Limitations and Failure Analysis
+Figure S2 presents two recorded 800-pedestrian episodes
+using the same STREAM-Nav checkpoint: one illustrates
+reduced local efficiency, and the other ends in a fall.
+Local adjustment with limited progress.
+The robot re-
+peatedly adjusts its motion while making little progress to-
+ward the goal (Fig. S2(a)). From 10 to 20 s, it travels 5.99 m,
+yet its distance to the goal increases from 7.39 to 7.42 m. The
+robot ultimately reaches the goal at 40.48 s without falling.
+This episode illustrates a limitation in traversal efficiency:
+continued motion and repeated replanning do not ensure
+sustained goal-directed progress.
+Contact and loss of balance after fallback selection.
+In
+Fig. S2(b), none of the 16 generated candidates passes the
+predicted feasibility check at any of eight consecutive replans
+between 10.8 and 12.2 s. The fallback selects the candi-
+date with the smallest normalized clearance deficit, breaking
+ties by cost. Robot–pedestrian contact is first recorded at
+12.202 s, followed by loss of balance and fall termination
+at 13.10 s. This case exposes the risk of continuing with a
+least-violating candidate when the sampled set contains no
+predicted-feasible action.
+(a) Local adjustment with limited progress
+(b) Contact and loss of balance after fallback selection
+10.0 s
+15.0 s
+20.0 s
+10–20 s: 5.99 m traveled; goal distance 7.39 → 7.42 m.
+The robot eventually reaches the goal at 40.48 s.
+Distance to goal (m)
+0
+10
+20
+30
+40
+0
+4
+8
+12
+16
+Simulation time (s)
+12.2 s
+Before first contact
+12.6 s
+Loss of balance
+13.1 s
+Fall
+Fallback selects the candidate with the smallest clearance deficit.
+0 / 16
+predicted-feasible candidates
+at all 8 replans (10.8–12.2 s)
+12.202 s
+13.10 s
+First contact
+Fall
+Figure S2. Qualitative limitations and failure cases. (a) Repeated local adjustments produce little net goal progress during 10–20 s,
+although the episode eventually succeeds. The orange curve marks this interval. (b) Fallback execution is followed by pedestrian contact and
+a fall. Yellow ellipses locate the robot; the 12.2 s frame precedes the first logged contact at 12.202 s. All timestamps denote simulation time.
+17

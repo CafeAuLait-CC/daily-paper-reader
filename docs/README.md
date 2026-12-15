@@ -48,17 +48,17 @@
 <section class="dpr-home-dashboard-card dpr-home-report-card">
   <div class="dpr-home-dashboard-header">
     <div>
-      <span class="dpr-home-dashboard-kicker">2026-12-14</span>
+      <span class="dpr-home-dashboard-kicker">2026-12-15</span>
       <h3 class="dpr-home-dashboard-title">今日汇总</h3>
     </div>
-    <strong class="dpr-home-dashboard-count">共 3 篇</strong>
+    <strong class="dpr-home-dashboard-count">共 4 篇</strong>
   </div>
   <dl class="dpr-home-dashboard-stats">
     <div class="dpr-home-dashboard-stat"><dt>累计更新</dt><dd>1 次</dd></div>
     <div class="dpr-home-dashboard-stat"><dt>精读</dt><dd>1</dd></div>
-    <div class="dpr-home-dashboard-stat"><dt>速读</dt><dd>2</dd></div>
+    <div class="dpr-home-dashboard-stat"><dt>速读</dt><dd>3</dd></div>
   </dl>
-  <p class="dpr-home-dashboard-body">最近更新：2026-12-14 08:14:01 UTC<br>状态：成功</p>
+  <p class="dpr-home-dashboard-body">最近更新：2026-12-15 14:57:14 UTC<br>状态：成功</p>
 </section>
 <section class="dpr-home-dashboard-card dpr-home-brief-card">
   <div class="dpr-home-dashboard-header">
@@ -69,7 +69,9 @@
     <strong class="dpr-home-dashboard-count">AI</strong>
   </div>
   <div class="dpr-home-dashboard-body">
-<p>今日精读1篇、速读2篇，重点推荐8.0分的手部动作生成研究《EgoStage》。最值得关注的是自我中心视频与3D手部动作的联合生成，以及手语生成中无需词素的潜空间流匹配思路。普通读者可以先看EgoStage，理解场景约束如何提升动作生成的真实感。</p>
+<p>今日更新4篇论文（精读1篇、速读3篇），聚焦人形机器人动作跟踪与生成这一主线。</p>
+<p>最值得看的是精读的《DynaFlow+》（8.0分），它以动力学嵌入的流匹配把动作跟踪与生成统一到一个框架；速读中《STREAM-Nav》（7.0）的拥挤人群导航和《Direct Text-Driven Humanoid Control》（7.0）的文本直驱控制也值得关注。</p>
+<p>普通读者可先读《DynaFlow+》的摘要与框架图，弄清“动力学约束+流匹配”如何减少跟踪与生成割裂，再对照速读两篇看导航与文本控制的具体做法。</p>
   </div>
 </section>
 <section class="dpr-home-dashboard-card dpr-home-deep-card">
@@ -81,7 +83,7 @@
     <strong class="dpr-home-dashboard-count">1 篇</strong>
   </div>
   <div class="dpr-home-dashboard-body">
-<ul class="dpr-home-dashboard-paper-list"><li><span class="dpr-home-dashboard-paper-title" title="EgoStage: Scene-Grounded Egocentric Video and 3D Hand Motion Generation">EgoStage: Scene-Grounded Egocentric Video and 3D Hand Motion Generation</span></li></ul>
+<ul class="dpr-home-dashboard-paper-list"><li><span class="dpr-home-dashboard-paper-title" title="DynaFlow+: Unifying Humanoid Motion Tracking and Generation via Dynamics-Embedded Flow Matching">DynaFlow+: Unifying Humanoid Motion Tracking and Generation via Dynamics-Embedded Flow Matching</span></li></ul>
   </div>
   <div class="dpr-home-dashboard-tags"><span class="dpr-home-dashboard-tag">dmg <strong>1</strong></span></div>
 </section>
@@ -91,12 +93,12 @@
       <span class="dpr-home-dashboard-kicker">今日累计</span>
       <h3 class="dpr-home-dashboard-title">速读推荐</h3>
     </div>
-    <strong class="dpr-home-dashboard-count">2 篇</strong>
+    <strong class="dpr-home-dashboard-count">3 篇</strong>
   </div>
   <div class="dpr-home-dashboard-body">
-<ul class="dpr-home-dashboard-paper-list"><li><span class="dpr-home-dashboard-paper-title" title="SignFML: Gloss-Free Sign Language Production via Multi-Scale Latent Flow Matching">SignFML: Gloss-Free Sign Language Production via Multi-Scale Latent Flow Matching</span></li><li><span class="dpr-home-dashboard-paper-title" title="Inference-Time Self-Aligned Drift for Few-Step Flow Matching">Inference-Time Self-Aligned Drift for Few-Step Flow Matching</span></li></ul>
+<ul class="dpr-home-dashboard-paper-list"><li><span class="dpr-home-dashboard-paper-title" title="STREAM-Nav: Two-Stage Route-Guided Generation of Whole-Body Motion for Humanoid Navigation in Dynamic Crowds">STREAM-Nav: Two-Stage Route-Guided Generation of Whole-Body Motion for Humanoid Navigation in Dynamic Crowds</span></li><li><span class="dpr-home-dashboard-paper-title" title="Direct Text-Driven Humanoid Control as Motion Diffusion">Direct Text-Driven Humanoid Control as Motion Diffusion</span></li><li><span class="dpr-home-dashboard-paper-title" title="Prior Learning for Variational Human Pose Generation">Prior Learning for Variational Human Pose Generation</span></li></ul>
   </div>
-  <div class="dpr-home-dashboard-tags"><span class="dpr-home-dashboard-tag">dmg <strong>2</strong></span></div>
+  <div class="dpr-home-dashboard-tags"><span class="dpr-home-dashboard-tag">dmg <strong>3</strong></span></div>
 </section>
 </div>
 
