@@ -1,0 +1,1211 @@
+Beyond Plausible Motion: Interaction-Feedback Optimization for Scene-Aware
+Human Motion Generation
+Haohan Zhang
+Xingyu Dai
+Chenghao Xu
+Yukuan Min
+Xu Yang
+Cheng Deng
+Hohai University, College of Information Science and Engineering
+Abstract
+Human–scene interaction (HSI) synthesis aims to generate
+natural human motion that accomplishes intended actions
+while respecting scene geometry. However, motions that
+resemble reference trajectories may still miss target sur-
+faces, intersect surrounding objects, or accumulate errors
+during long-term generation.
+We propose SceneIFO, a
+scene-aware continuous motion generation framework that
+learns from the interaction outcomes of its own trajecto-
+ries. SceneIFO combines a masked autoregressive motion
+prior with conditional diffusion and residual scene control
+to relate general motion dynamics to local geometry and
+interaction goals. At its core, Interaction-feedback Opti-
+mization (IFO) evaluates complete rollouts using comple-
+mentary feedback on task completion, target contact, pen-
+etration, and temporal consistency. Group-relative advan-
+tages guide continuous denoising updates, while reference-
+policy regularization and supervised replay constrain drift
+from the learned motion prior. Feedback optimization is
+confined to training, retaining the learned sampling proce-
+dure at inference. We evaluate navigation, sitting, lying,
+and long-term multi-action generation across synthetic and
+reconstructed scenes, examining interaction quality, motion
+semantics, diversity, and efficiency. More visualizations are
+available on our project page.
+1. Introduction
+Human–scene interaction (HSI) generation synthesizes nat-
+ural human motions that accomplish intended actions in 3D
+environments, with applications in character animation and
+interactive agents [34, 35]. Successful interaction requires
+motion to respect scene geometry and establish appropriate
+contact with surrounding objects. For example, sitting on
+a chair involves plausible locomotion and sitting poses, ob-
+stacle avoidance, body alignment, and stable support. These
+requirements become more challenging in long-term gener-
+ation, where successive actions must remain consistent with
+the environment and previously generated motion.
+Existing approaches learn scene–motion relationships
+from paired interaction data [34, 35] or adapt general mo-
+tion priors to scene conditions [6]. Other methods intro-
+duce geometric guidance during diffusion sampling [9, 17]
+or noise-space control over pretrained generators [44]. HSI-
+GPT2 [33] explores interaction-feedback learning through
+a discrete motion policy.
+Reference fitting does not di-
+rectly optimize a model’s own interaction outcomes, while
+sampling-time guidance adjusts individual outputs without
+updating the generator.
+The key challenge is the discrepancy between motion
+similarity and interaction quality. As illustrated in Figure 1,
+similar motion deviations can be inconsequential in free
+space yet cause penetration or invalid support near scene ob-
+jects. A plausible final pose also does not guarantee that the
+preceding trajectory avoids collisions or maintains appro-
+priate contact. Such errors matter in long-term generation
+because each sampled block determines the initial state of
+subsequent interactions. Learning from generated trajecto-
+ries must therefore account for completion, geometric com-
+patibility, and temporal consistency while limiting drift in
+action semantics and diversity.
+We propose SceneIFO to incorporate these interaction
+outcomes into the training of a scene-conditioned contin-
+uous motion generator.
+To learn general motion dynam-
+ics, Masked Motion Generation (MMG) combines masked
+autoregressive modeling with a conditional diffusion head
+over continuous motion tokens [24].
+Scene-conditioned
+Control (SCC) relates this prior to scene geometry and inter-
+action goals through residual conditioning. Building on the
+generator, Interaction-feedback Optimization (IFO) evalu-
+ates complete rollouts for completion, contact, penetration,
+and temporal consistency, then uses group-relative advan-
+tages to refine continuous denoising decisions. Reference-
+policy regularization and supervised replay anchor these up-
+dates to the learned motion prior. Interaction feedback thus
+shapes the sampling policy during training, without addi-
+tional feedback optimization at inference.
+Our main contributions are summarized as follows:
+• To reconcile general motion dynamics with local inter-
+action requirements, we develop SceneIFO, combining
+continuous masked motion generation with residual scene
+1
+arXiv:2612.23561v1  [cs.CV]  15 Dec 2026
+
+
+Free-space Variation
+Obstacle Penetration
+Floating
+Seat Penetration
+GT
+Generated pose
+Figure 1. Motion error and interaction quality. Similar deviations from reference motion may preserve an interaction in free space but
+cause penetration or invalid contact near obstacles or support surfaces.
+and goal control.
+• To learn from errors encountered during generation, we
+introduce IFO, which uses complete-rollout outcomes to
+optimize continuous denoising decisions while regulariza-
+tion and replay constrain motion drift.
+• We evaluate navigation, sitting, lying, and long-term gen-
+eration across synthetic and reconstructed scenes to ex-
+amine interaction quality jointly with motion semantics,
+diversity, and efficiency.
+2. Related Work
+2.1. Human Motion Synthesis.
+Motion generators capture temporal dependencies in dif-
+ferent representations. MDM denoises motion sequences
+with geometric supervision on joint positions, velocities,
+and foot contacts [32]. MLD performs diffusion in learned
+motion latents [5], while T2M-GPT autoregressively pre-
+dicts quantized motion codes [39]. MoMask uses masked
+base-token prediction and residual prediction in a resid-
+ual vector-quantized representation [11].
+MaskGIT and
+MAGE use iterative parallel decoding of masked image to-
+kens [4, 20].
+Continuous masked autoregressive models
+replace discrete token classification with a conditional dif-
+fusion density [21, 24], distinguishing context modeling
+from sample generation.
+TEACH composes actions us-
+ing past motion [1]. DART generates successive history-
+conditioned motion primitives through text-conditioned la-
+tent diffusion [44].
+Controllable motion synthesis also incorporates spatial
+and semantic conditions. OmniControl combines analytical
+spatial guidance with learned realism guidance to constrain
+global joint positions [36]. LINGO autoregressively gener-
+ates motion from language, goals, history, and local scene
+observations [19].
+2.2. Scene-aware Motion Synthesis.
+Scene-aware methods incorporate interaction constraints
+through conditioning or sampling guidance. POSA models
+body–scene contact [15]; COINS composes action–object
+specifications for body placement [42]. HUMANISE aligns
+captured motions with indoor scenes and generates SMPL-
+X motion from scene and language conditions [34]. Afford-
+Motion predicts joint-related scene affordances as interme-
+diate motion conditions [35], while SceneDiffuser com-
+bines scene-conditioned diffusion with geometric and goal-
+directed sampling objectives [17].
+Occupancy-based methods explicitly encode surround-
+ing geometry. MOB trains an autoregressive controller with
+complementary pseudo-scene occupancy constructed from
+motion trajectories [22]. SceneMI combines global occu-
+pancy and keyframe-centered local features for scene-aware
+motion in-betweening [18].
+Motion priors support hierarchical generation.
+DIP
+guides a scene-agnostic diffusion prior with differentiable
+interaction objectives [9]; SceneAdapt connects disjoint mo-
+2
+
+
+tion and scene datasets through keyframe modulation and
+scene adaptation [6]. InfBaGel updates dynamic scene con-
+text during iterative interaction refinement [45].
+PhysDiff projects diffusion samples through simula-
+tion [37], while TokenHSI unifies physics-based interaction
+skills with task tokens [25].
+ReinDiffuse optimizes mo-
+tion diffusion with physical rewards [12]; MotionRFT uses
+multidimensional rewards and stepwise fine-tuning [31].
+HSI-GPT2 separates semantic planning from motion refine-
+ment through dual-granularity token prediction and scene-
+conditioned diffusion [33]. Reinforcement training updates
+the motion-token policy while keeping the diffusion refiner
+fixed. SceneIFO optimizes continuous denoising transitions
+within framewise masked generation, using complete roll-
+outs to assess task completion, target contact, and trajectory
+errors.
+3. Method
+SceneIFO trains motion sampling using the interaction out-
+comes of generated trajectories. As shown in Figure 2, a
+general motion prior is adapted to scene geometry before
+feedback refines its sampling decisions.
+3.1. Problem Formulation
+To evaluate body geometry, we represent each motion frame
+with 69 parameters [9],
+mt = [ωt, θt, pt] ∈R3+63+3,
+(1)
+where ωt is the global axis-angle orientation, θt contains
+the rotations of 21 body joints, and pt is the SMPL-X trans-
+lation parameter. For fixed body shape β and hand and fa-
+cial parameters, SMPL-X [26] maps the frame to body ver-
+tices Vt and joints Jt. Motion, geometry, and targets share
+a history-anchored frame (pelvis at the origin, heading +y,
+z upward), with the body-model pelvis offset included in
+translation.
+Given history H = (m−H+1, . . . , m0), action a, scene
+geometry G, and target specification g, the future motion
+block M = (m1, . . . , mT ) follows
+M ∼pϑ(M | H, a, g, S),
+S = Es(G; AH).
+(2)
+Here, AH denotes this frame; S ∈RNs×ds supplies spatial
+control features, while feedback queries G directly. Target
+g specifies an object and goal location or interaction region,
+independently of future ground-truth motion. We learn mo-
+tion dynamics from scene-agnostic Dm = {(M, a)} and
+adapt on paired interactions Ds = {(G, H, a, g, M)}. Long-
+term generation appends each predicted block to history and
+updates the local frame without accessing future reference
+frames.
+3.2. Masked Motion Generation (MMG)
+To learn temporal dependencies without discretizing body
+parameters, MMG separates context modeling from con-
+tinuous token sampling [21].
+Each frame is normal-
+ized using training-set statistics: zj = N(mj) ∈R69,
+Z = (z1, . . . , zN), and N = T.
+A linear projection
+embeds tokens for a Transformer conditioned on action,
+observed history, and revealed future frames.
+A condi-
+tional diffusion head then models missing tokens in their
+original 69-dimensional space.
+For an ordered partition
+Ω= (I1, . . . , IK), prediction of group Ik observes po-
+sitions Vk = ⋃︁
+h<k Ih. The resulting context is hkj =
+fθ(ZVk, Ω, cm)j, with cm = (a, N(H)). Writing c = cm,
+this separates the motion distribution into
+p(Z | c, Ω) =
+K
+∏︂
+k=1
+∏︂
+j∈Ik
+pψ(zj | hkj).
+(3)
+Revealed groups update context on either temporal side
+within a block; completed blocks extend motion history.
+For a target token zj, diffusion level q gives zq
+j
+=
+√¯αqzj + √︁1 −¯αq ϵ, where ϵ ∼N(0, I) and ¯αq is the
+cumulative signal coefficient [16]. Noise prediction jointly
+trains the conditional density and context network:
+LMAR = E
+⎡
+⎣1
+|Ik|
+∑︂
+j∈Ik
+∥ϵ −ϵψ(zq
+j , q, hkj)∥2
+2
+⎤
+⎦,
+(4)
+The expectation spans motions, masks, diffusion levels, and
+Gaussian noise. Visible future tokens come from reference
+sequences during training and sampled groups during gen-
+eration; action and observed history condition both. Inverse
+normalization converts completed tokens to body-motion
+parameters.
+3.3. Scene-conditioned Control (SCC)
+Scene geometry constrains the paths and contacts available
+to the motion prior. Inspired by residual spatial condition-
+ing [8, 40], SCC adapts the prior through a parallel con-
+trol branch. Motion features query the goal direction, then
+attend to the scene with this direction-aware query.
+Ac-
+tion and observed history condition both streams; available
+history, direction, and scene responses enter the controller
+input. Its layerwise features adjust the motion backbone
+through zero-initialized residual projections:
+Hl+1 = F l
+θ(Hl) + Zl
+η(Bl+1).
+(5)
+Here, Hl is the main-stream context, Bl+1 is the corre-
+sponding control feature, and Zl
+η is a residual projection; η
+collects scene-encoder and control-branch parameters. Zero
+initialization preserves the pretrained context initially, al-
+lowing spatial control to be learned as a residual adjustment.
+3
+
+
+(I) Scene-conditioned motion generation
+Scene tokens
+…
+Goal tokens
+…
+Action
+Action tokens
+…
+History motion tokens
+…
+Control Transformer
+…
+…
+Visible 
+(revealed)
+motion 
+token
+Masked
+motion 
+token
+Zero
+projection
+Motion Transformer
+…
++
++
+Diffusion
+head
+Continuous
+motion tokens
+…
+(II) Interaction feedback optimization
+(TRAINING ONLY)
+Generated
+trajectories
+(from I)
+Trajectory samples
+Interaction assessments
+Task + contact
+Penetration
+Foot sliding + seam
+Relative
+advantage
+Policy
+update
+Reference 
+KL
+Supervised 
+replay
+Update Control 
+Transformer
+Update 
+Diffusion head
+Scene & goal
+History H
+Zero
+projection
+Training update
+Data flow
+ (inference & training)
+goal
+Figure 2. SceneIFO overview. (I) Scene and goal conditioning guide continuous motion generation. (II) During training, interaction
+feedback provides relative advantages for policy updates, with reference-policy KL regularization and supervised replay.
+Shared position indexing and control queries refreshed after
+each reveal group supply scene-conditioned context to the
+diffusion head.
+History cues align observed joint positions with history
+tokens. Goal hints measure pelvis-to-goal displacement for
+navigation and body-anchor-to-region displacement for con-
+tact actions. After norm clipping, three-vectors repeat over
+22 joint slots (66 dimensions) before projection into eight di-
+rection key/value groups. Depth, color, and semantic scene
+features are separately encoded and pooled, then concate-
+nated and projected into eight scene key/value groups. We
+jointly adapt the context model, diffusion head, scene en-
+coder, and control branch on Ds with LMAR.
+3.4. Interaction-feedback Optimization (IFO)
+Generated histories may diverge from reference histories.
+IFO therefore refines continuous sampling using complete
+interaction outcomes. A rollout ˜︂
+M concatenates B gener-
+ated blocks with Te valid frames, updating history after each
+block. Early decisions can affect later contact or continu-
+ity, so feedback covers the approach, interaction, and block
+transitions.
+Continuous sampling policy.
+To connect rollout out-
+comes to the decisions that produced them, we treat reverse
+diffusion transitions as a stochastic policy [2]. The state sℓ
+contains initial conditions C = (G, H0, a, g), current history
+and coordinate frame, visible and noisy motion tokens, and
+sampling indices. The action uℓis the next denoising state
+of the current token group. With a fixed mask schedule Ω,
+the trajectory distribution is
+πϑ(uℓ| sℓ) = N(µϑ(sℓ), σ2
+qI),
+Pϑ(τ | C, Ω) = p0(ξ)
+∏︂
+ℓ
+πϑ(uℓ| sℓ).
+(6)
+Here, µϑ is the conditional DDPM reverse mean, and p0 de-
+scribes the initial Gaussian noise across blocks and groups.
+Each policy recomputes scene features from the matched
+geometric state. Fixed positive variance σ2
+q in every reverse
+transition, including the final one, makes transition likeli-
+hoods defined for policy updates.
+Interaction-outcome feedback.
+Feedback must capture
+both the final interaction and errors along the trajectory.
+We evaluate scene-frame SMPL-X geometry using comple-
+tion, progress, and terminal contact rewards, together with
+penalties for penetration, foot skating, and discontinuities
+(Tab. 4):
+R = λsbsucc + λgrprog + λcχa ¯C
+−λpepen −λfeskate −λheseam.
+(7)
+For sitting and lying, ¯C measures terminal-window cov-
+erage of the admissible target surface by action-relevant
+4
+
+
+body regions, requiring body–surface distance below δc and
+signed distance dG ≥−εp. The switch χa enables con-
+tact feedback for these actions and disables it for naviga-
+tion and standing up.
+Progress is rprog = clip((D0 −
+DTe)/ℓg, −1, 1), where Dt is horizontal pelvis-to-goal dis-
+tance for navigation or body-anchor distance to the target
+region for contact actions.
+Penetration averages ([−dG(vt) −εp]+/ℓp)2 over body
+vertices and frames throughout the rollout; signed distance
+is positive outside scene solids.
+Foot-skating averages
+squared horizontal foot velocity near the floor; seam error
+measures squared velocity jumps at block boundaries, both
+normalized by v2
+0. Boundary velocity estimates use at least
+two preceding frames, and reward weights are nonnegative.
+Terminal success requires
+bsucc = I[DTe < δg] I[pmax < δp] Pa
+·
+(︁
+1 −χa + χaI[ ¯C > κc]
+)︁
+.
+(8)
+Here, pmax = maxt,v[−dG(vt)]+ and Pa = Pa(H0, ˜︂
+M; g)
+checks action-specific completion: target arrival for navi-
+gation, seat-relative pelvis and body configuration for sit-
+ting, a seated-to-upright transition for standing up, and a
+near-horizontal trunk at the support for lying. The peak-
+penetration gate withholds completion reward for excessive
+intersections, while the dense penalty grades penetration
+over vertices and frames. Temporal penalties cover foot mo-
+tion and block transitions beyond terminal contact.
+Feedback-guided policy update.
+We compare G inde-
+pendent rollouts under shared initial conditions, horizon,
+and mask schedule.
+Their group-relative advantages are
+ˆ︁Ai = (Ri −R)/(sR + εA) [29, 38], where R and sR are
+group reward mean and standard deviation, and εA > 0
+stabilizes normalization.
+The transition likelihood ratio
+ρiℓ= πϑ(uiℓ| siℓ)/πold(uiℓ| siℓ) gives the clipped ob-
+jective [2, 28]
+Jclip = Ei,ℓ
+[︂
+min
+(︂
+ρiℓˆ︁Ai, [ρiℓ]1+ϵc
+1−ϵc ˆ︁Ai
+)︂]︂
+.
+(9)
+Here, [x]b
+a clips x to [a, b]. Each denoising transition shares
+the rollout advantage, linking outcome feedback to contin-
+uous sampling. To anchor optimization to the motion prior,
+we fix the scene-adapted context model and update scene
+adapters and diffusion head, ϑ = (η, ψ), with regulariza-
+tion against the frozen supervised policy and replay:
+Lfeedback = −Jclip + λKLEsDKL(πϑ∥πref)
++ λsupLscene
+MAR.
+(10)
+KL constrains Gaussian-transition drift at matched states,
+while replay fits reference scene-conditioned motions; to-
+gether they constrain changes in motion semantics and di-
+versity. At inference, the learned policy samples blocks au-
+toregressively and transforms them into scene coordinates
+without further feedback updates.
+4. Experiments
+4.1. Experimental Setup
+Datasets.
+We learn the scene-agnostic motion prior from
+AMASS [23], using temporal action annotations from BA-
+BEL [27] and HumanML3D [10]. Sequences are converted
+to the 69D representation, aligned to their initial body frame,
+resampled to 30 FPS, and segmented into 30-frame clips
+with a five-frame stride. Source motions are partitioned be-
+fore window extraction, overlapping annotations remain in
+the same partition, and normalization uses training data. For
+scene adaptation and feedback training, HUMANISE [34]
+supplies motions aligned with ScanNet [7] scenes; we retain
+its scene-disjoint split. Geometry, appearance, and seman-
+tics are processed at a 4 cm voxel resolution, with the same
+scene inputs and motion interface across generator variants.
+Evaluation protocol.
+Navigation and atomic interactions
+use the synthetic DIMOS environments [43], constructed
+from ShapeNet furniture [3]. Sitting and lying use a ten-
+furniture benchmark, with 30 matched initial-state–target
+cases per action; each target must support the requested
+action. Navigation uses 30 shared start–goal cases. Each
+method generates one primary rollout per case, without best-
+sample selection. We match initial body states, goals, target
+objects, and rollout limits, and document method-specific
+auxiliary controls.
+Long-term evaluation uses 30 sequences per dataset in
+reconstructed PROX [13] and Replica [30] scenes, each or-
+dered as navigation, sitting, standing up, and lying. Each
+instruction specifies an action and target object or region;
+generated blocks update subsequent history without resets
+to reference poses. These scenes are excluded from adap-
+tation and feedback training, and no further parameter up-
+dates are made during evaluation. Percentages are rounded
+to one decimal after aggregation.
+All ablation metrics are macro-averaged over sitting and
+lying, using 30 matched cases per action. SR and action ac-
+curacy use the same pre-designated primary rollout per case
+and are aggregated from unrounded per-action fractions.
+Baselines.
+Navigation
+baselines
+are
+SAMP
+[14],
+GAMMA [41], DIMOS [43], spatially controlled Om-
+niControl [36],
+and SSOMotion [8];
+interaction and
+long-term comparisons use the subsets in their tables.
+Evaluation metrics.
+For navigation, we report final goal
+distance (Dist., m), foot contact score (Foot), walkable-area
+occupancy (Walk.), task duration (Time, s), and success
+5
+
+
+rate (SR, %) [43]. Foot contact accounts for foot height
+and sliding; Walk. averages the fraction of body vertices
+whose ground-plane projections lie inside the navigation
+mesh over valid frames and rollouts. Duration is simulated
+motion time to arrival or timeout.
+For sitting and lying, metrics cover the approach and
+interaction: duration (s), terminal target-surface coverage
+(Contact, %), and the temporal mean and maximum of
+summed negative body-vertex object-SDF magnitudes (Pen.
+mean/max, m) [43]. These aggregate penetration statistics
+differ from the peak single-vertex depth used to determine
+success in Eq. (8). Contact averages terminal-window cov-
+erage ¯C over rollouts; SR uses the action-specific comple-
+tion and penetration gates in Sec. 3.4.
+Long-term subtask SR (Step, %) divides completed in-
+structions by 120; complete-sequence SR (Seq., %) divides
+fully completed sequences by 30. Unfinished instructions,
+including those not reached after early termination, count
+as failures. Seam is the mean norm of the velocity jump at
+shared 30-frame reporting boundaries (m/s). Action accu-
+racy (Act., %) uses a classifier trained on the training par-
+tition of labeled motions and fixed across variants; average
+pairwise joint distance (APD, m) measures diversity under
+matched conditions [34]. APD averages the ten pairwise
+distances among five independent rollouts for each of the
+60 conditions; the four additional draws are used only for
+diversity evaluation.
+Timing protocol.
+We measure end-to-end latency and
+peak GPU memory for a 30-frame block at batch size one
+after warm-up. Timing includes scene encoding, motion-
+token sampling, inverse normalization, and coordinate con-
+version, with rendering excluded.
+4.2. Comparison with Existing Methods
+Scene navigation.
+Table 1 shows that our method ties the
+highest SR and lowest goal distance with SSOMotion, with
+a higher foot contact score. DIMOS retains the highest Foot
+score and jointly highest walkable-area occupancy, while
+OmniControl has the shortest duration. Foot contact evalu-
+ates ground contact during motion, whereas walkable occu-
+pancy evaluates the route relative to obstacles.
+Table 1. Scene navigation in cluttered environments.
+Method
+Dist.↓
+Foot↑
+Walk.↑
+Time↓
+SR↑
+SAMP
+0.14
+0.84
+0.94
+5.97
+73.3
+GAMMA
+0.03
+0.94
+0.94
+3.87
+90.0
+DIMOS
+0.04
+0.99
+0.95
+6.43
+90.0
+OmniControl
+0.04
+0.76
+0.93
+2.43
+83.3
+SSOMotion
+0.02
+0.90
+0.95
+3.60
+93.3
+SceneIFO
+0.02
+0.95
+0.94
+3.48
+93.3
+DIMOS
+SSOMotion
+Ours
+Figure 3. Navigation in reconstructed indoor scenes.
+Table 2. Sitting and lying on the furniture benchmark.
+Method
+Time↓
+Pen.
+mean↓
+Pen.
+max↓
+Contact↑SR↑
+Sitting
+SAMP
+8.63
+11.91
+45.22
+54.8
+70.0
+DIMOS
+4.09
+1.91
+10.61
+78.6
+86.7
+SSOMotion
+3.45
+1.83
+6.78
+81.9
+90.0
+SceneIFO
+3.58
+1.59
+6.92
+85.4
+93.3
+Lying
+SAMP
+12.55
+44.77
+238.81
+41.3
+53.3
+DIMOS
+4.20
+9.90
+44.61
+65.8
+80.0
+SSOMotion
+3.69
+5.74
+40.48
+71.6
+83.3
+SceneIFO
+3.82
+5.26
+36.74
+76.8
+90.0
+Human–scene interaction.
+In Tab. 2, our method has the
+highest target-contact coverage and SR and the lowest mean
+penetration for both sitting and lying. Stronger target cover-
+age accompanies lower mean penetration, linking terminal
+placement with geometry along the movement. SSOMotion
+has shorter action durations for both tasks and slightly lower
+maximum penetration for sitting, so average and maximum
+penetration do not improve together in every case. Report-
+ing both statistics exposes occasional severe intersections
+that an improved sequence average can obscure.
+Long-term motion synthesis.
+Table 3 shows higher sub-
+task and complete-sequence SR and lower seam error for
+our method in both PROX and Replica. Because later in-
+structions inherit generated states, complete-sequence SR
+tests whether progress is sustained across action transitions;
+seam error assesses their continuity. The generated sitting
+posture becomes the initial condition for standing up, whose
+end state in turn conditions the approach to lying.
+6
+
+
+DIMOS
+SSOMotion
+Ours
+Figure 4. Sitting motions across different chair geometries.
+DIMOS
+SSOMotion
+Ours
+Figure 5. Lying motions across different sofa geometries.
+Table 3. Long-term motion synthesis in PROX and Replica.
+Method
+Scene
+Step↑
+Seq.↑
+Seam↓
+DIMOS
+PROX
+83.3
+63.3
+0.31
+SSOMotion
+PROX
+89.2
+73.3
+0.23
+SceneIFO
+PROX
+91.7
+76.7
+0.18
+DIMOS
+Replica
+80.8
+60.0
+0.28
+SSOMotion
+Replica
+86.7
+70.0
+0.21
+SceneIFO
+Replica
+90.0
+73.3
+0.19
+4.3. Ablation Study
+Motion generation and scene control.
+We compare
+MDM and MMG with matched scene features, goals, train-
+ing data, and evaluation cases, disabling IFO and hold-
+ing geometric sampling guidance fixed. Scene-conditioned
+MMG has higher SR and contact under these controls
+(Tab. 4). Removing scene features retains action, history,
+and target direction but reduces completion and contact.
+The target direction specifies a destination, while scene fea-
+tures describe obstacles along the approach and surfaces
+that can support the requested pose. MMG also has higher
+action accuracy and APD than the matched MDM model.
+Within MMG, removing scene features increases APD but
+lowers interaction scores, illustrating why diversity must be
+DIMOS
+SSOMotion
+Ours
+Goal:Walk around the L-Sofa, and then sit down on sofa.
+DIMOS
+SSOMotion
+Ours
+Goal:Walk over to the sofa, and then sit down on sofa.
+Figure 6.
+Instruction-conditioned motion synthesis in PROX
+scenes.
+DIMOS
+SSOMotion
+Ours
+Goal:Walk to the bed and sit down on it.
+DIMOS
+SSOMotion
+Ours
+Goal:Walk to the sofa and lie on it.
+Figure 7.
+Instruction-conditioned motion synthesis in Replica
+scenes.
+assessed together with scene compatibility.
+Feedback training.
+We add IFO to scene-adapted MMG
+with unchanged scene and target inputs (Tab. 4). SR in-
+creases from 85.0% to 91.7%, alongside higher contact and
+lower mean penetration and seam error. This comparison
+examines learning from the model’s own interaction out-
+comes when later predictions inherit generated history.
+Interaction
+rewards.
+We
+separately
+remove
+target-
+related rewards (λs, λg, λc), dense penetration (λp), and
+temporal penalties (λf, λh) from the full objective (Tab. 4).
+Without target-related rewards, SR and contact decrease
+even though mean penetration is lower, indicating that re-
+ducing intersections alone does not establish the intended
+interaction. Intersections can decrease while the body re-
+mains away from the surface needed for sitting or lying.
+Removing dense penetration feedback increases mean pen-
+etration despite retaining the success gate:
+the gate re-
+jects excessive intersections, while the dense term penalizes
+7
+
+
+Table 4. Ablations of motion generation, scene conditioning, and interaction feedback.
+Keys
+SR↑
+Contact↑
+Pen. mean↓
+Seam↓
+Act.↑
+APD↑
+Motion generator and conditioning
+MDM + SCC, no IFO
+81.7
+72.6
+4.68
+0.27
+91.7
+0.38
+MMG + goal/history, no scene
+68.3
+57.9
+8.42
+0.22
+95.0
+0.49
+MMG + SCC, no IFO
+85.0
+76.3
+4.11
+0.20
+95.0
+0.45
+SceneIFO (full)
+91.7
+81.1
+3.43
+0.18
+93.3
+0.42
+Feedback terms
+w/o target-related rewards
+83.3
+73.7
+3.29
+0.19
+93.3
+0.44
+w/o dense penetration penalty
+86.7
+80.2
+5.68
+0.19
+93.3
+0.43
+w/o temporal penalties
+88.3
+80.8
+3.51
+0.29
+93.3
+0.44
+w/o semantic retention
+91.7
+81.6
+3.31
+0.18
+88.3
+0.31
+their magnitude throughout the rollout. Removing tempo-
+ral penalties raises seam error between generated blocks.
+Together, these terms evaluate two temporal scales: foot
+motion within blocks and continuity between successive
+blocks. Because the foot and seam terms are removed to-
+gether, this comparison measures their combined contribu-
+tion to temporal consistency.
+4.4. Qualitative Comparison
+Figure 3 complements the synthetic benchmark with recon-
+structed indoor scenes. In the right-hand example, our char-
+acter steps beside the protruding seat cushion, while the
+highlighted baseline poses place the lower leg across its out-
+line. In Fig. 4, our pelvis lies over the seat across all three
+chairs, with placement relative to the backrest especially vis-
+ible in the middle example. For lying in Fig. 5, our upper
+body extends along the sofa support, while the DIMOS ex-
+amples retain a more upright torso.
+In the PROX example in Fig. 6, our route rounds the
+L-shaped sofa before the body turns into the seat. In the
+Replica sofa example in Fig. 7, the approach is followed
+by lowering the trunk along the cushions into a lying pose.
+These transitions from locomotion to support complement
+the completion and seam measurements in Tab. 3.
+4.5. Further Analysis
+Interaction quality and motion semantics.
+Adding IFO
+improves interaction scores while lowering action accuracy
+and APD relative to supervised scene adaptation (Tab. 4).
+The semantic-retention ablation removes both reference-
+policy KL and supervised replay (λKL, λsup). SR remains
+unchanged at the reported precision and contact increases
+slightly, but action accuracy and APD decrease further. KL
+constrains sampling-transition changes, while replay fits la-
+beled reference motions; together, they limit the loss of ac-
+tion semantics and diversity during feedback optimization.
+The action label constrains the type of movement, whereas
+APD captures variation among motions generated for the
+same condition. Their joint decrease suggests more con-
+centrated sampling and weaker action preservation despite
+improved contact.
+Generation efficiency.
+In Tab. 5, SceneIFO and scene-
+conditioned MMG without IFO have the same latency and
+peak memory. IFO changes training, retaining the infer-
+ence architecture, parameter count, and sampling procedure.
+Feedback optimization therefore adds no extra inference
+steps. SSOMotion has lower latency, while SceneIFO uses
+less peak memory. Generation latency measures computa-
+tion per motion block; action duration measures simulated
+task execution.
+Table 5. Motion generation latency and peak GPU memory.
+Method
+Latency (ms)↓
+Memory (GB)↓
+SSOMotion
+184.6
+6.82
+MMG + SCC, no IFO
+211.8
+6.14
+SceneIFO
+211.8
+6.14
+5. Conclusion
+Motion fidelity alone does not ensure successful interaction
+near obstacles or surfaces that must support the body. We
+presented SceneIFO to learn continuous motion generation
+from the interaction outcomes of its own trajectories. MMG
+and SCC combine general motion dynamics with scene and
+target control, while IFO refines continuous denoising using
+complete-rollout feedback. Group-relative updates connect
+completion, contact, penetration, and temporal consistency
+to sampling decisions; reference-policy regularization and
+supervised replay constrain drift in motion semantics and
+diversity. Stronger contact can accompany weaker action
+semantics and reduced diversity, as the ablations show. The
+method depends on reliable geometry and action-specific
+completion predicates. SceneIFO complements reference
+8
+
+
+supervision and samples successive motion blocks at infer-
+ence without further feedback updates.
+References
+[1] Nikos Athanasiou, Mathis Petrovich, Michael J Black, and
+G¨ul Varol. Teach: Temporal action composition for 3d hu-
+mans. In 2022 International Conference on 3D Vision (3DV),
+pages 414–423. IEEE, 2022. 2
+[2] Kevin Black, Michael Janner, Yilun Du, Ilya Kostrikov, and
+Sergey Levine.
+Training diffusion models with reinforce-
+ment learning. In International Conference on Learning Rep-
+resentations, pages 4965–4987, 2024. 4, 5
+[3] Angel X Chang, Thomas Funkhouser, Leonidas Guibas,
+Pat Hanrahan, Qixing Huang, Zimo Li, Silvio Savarese,
+Manolis Savva, Shuran Song, Hao Su, et al.
+Shapenet:
+An information-rich 3d model repository.
+arXiv preprint
+arXiv:1512.03012, 2015. 5
+[4] Huiwen Chang, Han Zhang, Lu Jiang, Ce Liu, and William T
+Freeman. Maskgit: Masked generative image transformer. In
+2022 IEEE/CVF Conference on Computer Vision and Pattern
+Recognition (CVPR), pages 11305–11315. IEEE, 2022. 2
+[5] Xin Chen, Biao Jiang, Wen Liu, Zilong Huang, Bin Fu, Tao
+Chen, and Gang Yu. Executing your commands via motion
+diffusion in latent space.
+In 2023 IEEE/CVF Conference
+on Computer Vision and Pattern Recognition (CVPR), pages
+18000–18010. IEEE, 2023. 2
+[6] Jungbin Cho, Minsu Kim, Jisoo Kim, Ce Zheng, Laszlo A
+Jeni, Ming-Hsuan Yang, Youngjae Yu, and Seonjoo Kim.
+Sceneadapt: Scene-aware adaptation of human motion dif-
+fusion. arXiv preprint arXiv:2510.13044, 2025. 1, 3
+[7] Angela Dai, Angel X Chang, Manolis Savva, Maciej Hal-
+ber, Thomas Funkhouser, and Matthias Nießner.
+Scannet:
+Richly-annotated 3d reconstructions of indoor scenes.
+In
+2017 IEEE conference on computer vision and pattern recog-
+nition (CVPR), pages 2432–2443. IEEE, 2017. 5
+[8] Jingyu Gong, Kunkun Tong, Zhuoran Chen, Chuanhan Yuan,
+Mingang Chen, Zhizhong Zhang, Xin Tan, and Yuan Xie.
+Human motion synthesis in 3d scenes via unified scene se-
+mantic occupancy. In Proceedings of the AAAI Conference
+on Artificial Intelligence, pages 4248–4256, 2026. 3, 5
+[9] Jingyu Gong, Chong Zhang, Fengqi Liu, Ke Fan, Qianyu
+Zhou, Xin Tan, Zhizhong Zhang, and Yuan Xie. Diffusion
+implicit policy for unpaired scene-aware motion synthesis.
+In Proceedings of the AAAI Conference on Artificial Intelli-
+gence, pages 4257–4265, 2026. 1, 2, 3
+[10] Chuan Guo, Shihao Zou, Xinxin Zuo, Sen Wang, Wei Ji,
+Xingyu Li, and Li Cheng. Generating diverse and natural
+3d human motions from text. In 2022 IEEE/CVF Confer-
+ence on Computer Vision and Pattern Recognition (CVPR),
+pages 5142–5151. IEEE, 2022. 5
+[11] Chuan Guo, Yuxuan Mu, Muhammad Gohar Javed, Sen
+Wang, and Li Cheng. Momask: Generative masked mod-
+eling of 3d human motions. In 2024 IEEE/CVF Conference
+on Computer Vision and Pattern Recognition (CVPR), pages
+1900–1910. IEEE, 2024. 2
+[12] Gaoge Han, Mingjiang Liang, Jinglei Tang, Yongkang
+Cheng, Wei Liu, and Shaoli Huang.
+Reindiffuse: Craft-
+ing physically plausible motions with reinforced diffusion
+model. In 2025 IEEE/CVF Winter Conference on Applica-
+tions of Computer Vision (WACV), pages 2218–2227. IEEE,
+2025. 3
+[13] Mohamed Hassan, Vasileios Choutas, Dimitrios Tzionas,
+and Michael J Black. Resolving 3d human pose ambiguities
+with 3d scene constraints. In Proceedings of the IEEE/CVF
+international conference on computer vision, pages 2282–
+2292, 2019. 5
+[14] Mohamed Hassan, Duygu Ceylan, Ruben Villegas, Jun Saito,
+Jimei Yang, Yi Zhou, and Michael J Black. Stochastic scene-
+aware motion prediction. In Proceedings of the IEEE/CVF
+International Conference on Computer Vision, pages 11374–
+11384, 2021. 5
+[15] Mohamed Hassan, Partha Ghosh, Joachim Tesch, Dimitrios
+Tzionas, and Michael J Black.
+Populating 3d scenes by
+learning human-scene interaction.
+In Proceedings of the
+IEEE/CVF Conference on Computer Vision and Pattern
+Recognition, pages 14708–14718, 2021. 2
+[16] Jonathan Ho, Ajay Jain, and Pieter Abbeel. Denoising dif-
+fusion probabilistic models. Advances in neural information
+processing systems, 33:6840–6851, 2020. 3
+[17] Siyuan Huang, Zan Wang, Puhao Li, Baoxiong Jia, Tengyu
+Liu, Yixin Zhu, Wei Liang, and Song-Chun Zhu. Diffusion-
+based generation, optimization, and planning in 3d scenes. In
+2023 IEEE/CVF Conference on Computer Vision and Pattern
+Recognition (CVPR), pages 16750–16761. IEEE, 2023. 1, 2
+[18] Inwoo Hwang, Bing Zhou, Young Min Kim, Jian Wang, and
+Chuan Guo. Scenemi: Motion in-betweening for modeling
+human-scene interactions. In 2025 IEEE/CVF International
+Conference on Computer Vision (ICCV), pages 6034–6045.
+IEEE, 2025. 2
+[19] Nan Jiang, Zimo He, Zi Wang, Hongjie Li, Yixin Chen,
+Siyuan Huang, and Yixin Zhu. Autonomous character-scene
+interaction synthesis from text instruction. In SIGGRAPH
+Asia 2024 Conference Papers, pages 1–11, 2024. 2
+[20] Tianhong Li, Huiwen Chang, Shlok Mishra, Han Zhang,
+Dina Katabi, and Dilip Krishnan. Mage: Masked generative
+encoder to unify representation learning and image synthesis.
+In Proceedings of the IEEE/CVF conference on computer vi-
+sion and pattern recognition, pages 2142–2152, 2023. 2
+[21] Tianhong Li, Yonglong Tian, He Li, Mingyang Deng, and
+Kaiming He. Autoregressive image generation without vec-
+tor quantization. Advances in Neural Information Processing
+Systems, 37:56424–56445, 2024. 2, 3
+[22] Xinpeng Liu, Haowen Hou, Yanchao Yang, Yong-Lu Li, and
+Cewu Lu. Revisit human-scene interaction via space occu-
+pancy. In European Conference on Computer Vision, pages
+1–19. Springer, 2024. 2
+[23] Naureen Mahmood, Nima Ghorbani, Nikolaus F Troje, Ger-
+ard Pons-Moll, and Michael J Black.
+Amass:
+Archive
+of motion capture as surface shapes.
+In Proceedings of
+the IEEE/CVF international conference on computer vision,
+pages 5442–5451, 2019. 5
+[24] Zichong Meng, Yiming Xie, Xiaogang Peng, Zeyu Han, and
+Huaizu Jiang. Rethinking diffusion for text-driven human
+motion generation: Redundant representations, evaluation,
+9
+
+
+and masked autoregression. In 2025 IEEE/CVF Conference
+on Computer Vision and Pattern Recognition (CVPR), pages
+27859–27871. IEEE, 2025. 1, 2
+[25] Liang Pan, Zeshi Yang, Zhiyang Dou, Wenjia Wang, Buzhen
+Huang, Bo Dai, Taku Komura, and Jingbo Wang.
+To-
+kenhsi: Unified synthesis of physical human-scene interac-
+tions through task tokenization. In 2025 IEEE/CVF Confer-
+ence on Computer Vision and Pattern Recognition (CVPR),
+pages 5379–5391. IEEE, 2025. 3
+[26] Georgios Pavlakos, Vasileios Choutas, Nima Ghorbani,
+Timo Bolkart, Ahmed AA Osman, Dimitrios Tzionas, and
+Michael J Black. Expressive body capture: 3d hands, face,
+and body from a single image.
+In Proceedings of the
+IEEE/CVF conference on computer vision and pattern recog-
+nition, pages 10975–10985, 2019. 3
+[27] Abhinanda R Punnakkal, Arjun Chandrasekaran, Nikos
+Athanasiou, Alejandra Quiros-Ramirez, and Michael J Black.
+Babel: Bodies, action and behavior with english labels. In
+2021 IEEE/CVF Conference on Computer Vision and Pat-
+tern Recognition (CVPR), pages 722–731. IEEE, 2021. 5
+[28] John Schulman, Filip Wolski, Prafulla Dhariwal, Alec Rad-
+ford, and Oleg Klimov. Proximal policy optimization algo-
+rithms. arXiv preprint arXiv:1707.06347, 2017. 5
+[29] Zhihong Shao, Peiyi Wang, Qihao Zhu, Runxin Xu, Junxiao
+Song, Xiao Bi, Haowei Zhang, Mingchuan Zhang, YK Li,
+Yang Wu, et al. Deepseekmath: Pushing the limits of math-
+ematical reasoning in open language models. arXiv preprint
+arXiv:2402.03300, 2024. 5
+[30] Julian Straub, Thomas Whelan, Lingni Ma, Yufan Chen, Erik
+Wijmans, Simon Green, Jakob J Engel, Raul Mur-Artal, Carl
+Ren, Shobhit Verma, et al. The replica dataset: A digital
+replica of indoor spaces. arXiv preprint arXiv:1906.05797,
+2019. 5
+[31] Xiaofeng Tan, Wanjiang Weng, Hongsong Wang, Fang Zhao,
+Xin Geng, and Liang Wang.
+Motionrft:
+Unified rein-
+forcement fine-tuning for text-to-motion generation. arXiv
+preprint arXiv:2603.27185, 2026. 3
+[32] Guy Tevet, Sigal Raab, Brian Gordon, Yonatan Shafir,
+Daniel Cohen-Or, and Amit H Bermano. Human motion dif-
+fusion model. arXiv preprint arXiv:2209.14916, 2022. 2
+[33] Yuan Wang, Xiang Li, Yali Li, Xuege Hou, and Shengjin
+Wang. Hsi-gpt2: A dual-granularity large motion reasoning
+model with diffusion refinement for human-scene interaction.
+In Proceedings of the IEEE/CVF Conference on Computer
+Vision and Pattern Recognition, pages 16432–16442, 2026.
+1, 3
+[34] Zan Wang, Yixin Chen, Tengyu Liu, Yixin Zhu, Wei Liang,
+and Siyuan Huang. Humanise: Language-conditioned hu-
+man motion generation in 3d scenes. Advances in Neural
+Information Processing Systems, 35:14959–14971, 2022. 1,
+2, 5, 6
+[35] Zan Wang, Yixin Chen, Baoxiong Jia, Puhao Li, Jinlu
+Zhang, Jingze Zhang, Tengyu Liu, Yixin Zhu, Wei Liang,
+and Siyuan Huang. Move as you say, interact as you can:
+Language-guided human motion generation with scene af-
+fordance. In 2024 IEEE/CVF Conference on Computer Vi-
+sion and Pattern Recognition (CVPR), pages 433–444. IEEE,
+2024. 1, 2
+[36] Yiming Xie, Varun Jampani, Lei Zhong, Deqing Sun, and
+Huaizu Jiang. Omnicontrol: Control any joint at any time
+for human motion generation. In International Conference
+on Learning Representations, pages 28176–28194, 2024. 2,
+5
+[37] Ye Yuan, Jiaming Song, Umar Iqbal, Arash Vahdat, and
+Jan Kautz. Physdiff: Physics-guided human motion diffu-
+sion model. In 2023 IEEE/CVF International Conference on
+Computer Vision (ICCV), pages 15964–15975. IEEE, 2023.
+3
+[38] Junpeng Yue, Zepeng Wang, Yuxuan Wang, Yu Zhang, Xin-
+run Xu, Bin Cao, Ziluo Ding, Sipeng Zheng, Jiangxing
+Wang, and Zongqing Lu. Rl from physical feedback: Align-
+ing large motion models with humanoid control.
+In Eu-
+ropean Conference on Computer Vision, pages 638–655.
+Springer, 2026. 5
+[39] Jianrong Zhang, Yangsong Zhang, Xiaodong Cun, Yong
+Zhang, Hongwei Zhao, Hongtao Lu, Xi Shen, and Ying Shan.
+Generating human motion from textual descriptions with dis-
+crete representations. In Proceedings of the IEEE/CVF con-
+ference on computer vision and pattern recognition, pages
+14730–14740, 2023. 2
+[40] Lvmin Zhang, Anyi Rao, and Maneesh Agrawala. Adding
+conditional control to text-to-image diffusion models.
+In
+2023 IEEE/CVF International Conference on Computer Vi-
+sion (ICCV), pages 3813–3824. IEEE, 2023. 3
+[41] Yan Zhang and Siyu Tang. The wanderings of odysseus in 3d
+scenes. In 2022 IEEE/CVF Conference on Computer Vision
+and Pattern Recognition (CVPR), pages 20449–20459. IEEE,
+2022. 5
+[42] Kaifeng Zhao, Shaofei Wang, Yan Zhang, Thabo Beeler, and
+Siyu Tang. Compositional human-scene interaction synthe-
+sis with semantic control. In European Conference on Com-
+puter Vision, pages 311–327. Springer, 2022. 2
+[43] Kaifeng Zhao, Yan Zhang, Shaofei Wang, Thabo Beeler, and
+Siyu Tang. Synthesizing diverse human motions in 3d in-
+door scenes. In 2023 IEEE/CVF International Conference on
+Computer Vision (ICCV), pages 14692–14703. IEEE, 2023.
+5, 6
+[44] Kaifeng Zhao, Gen Li, and Siyu Tang.
+Dartcontrol: A
+diffusion-based autoregressive motion model for real-time
+text-driven motion control. In International Conference on
+Learning Representations, pages 23569–23592, 2025. 1, 2
+[45] Yude Zou, Junji Gong, Xing Gao, Zixuan Li, Tianxing Chen,
+and Guanjie Zheng. Infbagel: Human-object-scene interac-
+tion generation with dynamic perception and iterative refine-
+ment. arXiv preprint arXiv:2604.04843, 2026. 3
+10

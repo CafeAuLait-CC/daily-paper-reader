@@ -1,0 +1,3919 @@
+Generative Modeling via Nonparametric Kernel Score Matching*
+Deheng Yuan
+Department of Mathematical Sciences
+Tsinghua University
+School of Physical and Mathematical Sciences
+Nanyang Technological University
+ydh22@mails.tsinghua.edu.cn
+Zhongjian Wang
+School of Physical and Mathematical Sciences
+Nanyang Technological University
+zhongjian.wang@ntu.edu.sg
+Zhongyi Huang
+Department of Mathematical Sciences
+Tsinghua University
+zhongyih@tsinghua.edu.cn
+Abstract
+One-step generative models map noise to data with a sin-
+gle network evaluation, avoiding the iterative sampling of
+multi-step models such as diffusion models. In this paper,
+we present a novel one-step generative model based on the
+nonparametric kernel score matching estimator (NKSME).
+The generator is trained from scratch by directly minimiz-
+ing the Kullback–Leibler (KL) divergence between the gen-
+erated and target distributions, where the gradient of this
+objective with respect to each generated sample is the dif-
+ference between their scores. To estimate the gradient, we
+exploit NKSME, a closed-form score estimator obtained by
+regularized score matching in a reproducing kernel Hilbert
+space. Each training step thus reduces to two score esti-
+mates on a mini-batch, without auxiliary networks. Our
+NKSME-based model descends the unsmoothed KL diver-
+gence, unlike the recent drifting model and its variants,
+which rely on kernel-smoothed score estimates. Moreover,
+NKSME approximates the scores in a flexible small space,
+spanned by kernels centered at a few random samples,
+which reduces the computational cost to nearly linear in the
+number of samples. Our NKSME-based generative model
+performs comparably to drifting models on CIFAR-10 im-
+age generation, and is more flexible and scalable.
+1. Introduction
+Generative modeling can be formulated as learning a map
+fθ whose push-forward of a simple noise distribution
+*Code is available at
+github.com/dehyuan/Generative-Modeling-via-NKSME
+matches the data distribution. Diffusion models [37, 72, 75,
+77] and flow matching [1, 52, 53] learn such maps implic-
+itly as the solutions of differential equations, and achieve
+excellent sample quality. Their sampling, however, requires
+many network evaluations. The number of evaluations was
+reduced by later works [42, 73].
+This further motivated
+many works on one-step generators, which produce a sam-
+ple with only a single network evaluation. Without itera-
+tive refinement, the difficulty shifts from sampling to train-
+ing, so the design of the training method becomes central.
+Some works distill a pre-trained multi-step teacher [54, 55,
+67, 78, 90, 97], while others train from scratch with ad-
+versarial [28, 40], moment-matching [20, 51] or average-
+velocity [27] objectives.
+A recent and successful approach is the drifting
+model [16], which moves generated samples along a kernel-
+based drifting field that attracts them toward the data and
+repels them from one another, and achieved a state-of-the-
+art one-step FID on ImageNet 256 × 256 at the time of
+its release; more recent one-step methods have since re-
+ported lower FIDs [31, 58]. Several subsequent analyses
+have shown that, with a Gaussian kernel, the drifting field
+is exactly the difference between the scores of the kernel-
+smoothed data and generated distributions [10, 24, 47, 84].
+In other words, drifting estimates each score with a kernel
+density plug-in estimator and descends a KL divergence be-
+tween smoothed distributions, rather than between the dis-
+tributions themselves. Smoothing attenuates differences be-
+low the kernel bandwidth, which slows the recovery of fine-
+scale structure [9, 80] and blurs sharp features of the target
+distribution.
+In this paper, we return to the unsmoothed objective and
+train a one-step generator by directly minimizing the KL
+1
+arXiv:2612.11087v1  [cs.LG]  7 Dec 2026
+
+
+divergence between the generated distribution q and the
+target distribution p. The gradient of this objective with
+respect to each generated sample is the score difference
+∇log q −∇log p, so that, at every training step, the prob-
+lem reduces to estimating two score functions from mini-
+batches of generated and target samples. Because the gener-
+ated distribution changes after every update, the two scores
+must be re-estimated at every training step, which calls for a
+score estimator that is fast to compute. This rules out neural
+score estimators, which require an auxiliary network to be
+trained [55, 76, 86, 90]. Kernel density plug-in estimators,
+in contrast, are easy to compute but reintroduce the smooth-
+ing discussed above.
+We instead derive the nonparametric kernel score match-
+ing estimator (NKSME), a nonparametric kernel score es-
+timator that minimizes a regularized score matching objec-
+tive [38] over a reproducing kernel Hilbert space (RKHS)
+spanned by kernels centered at a random subset of the gen-
+erated and data samples. Such estimators, e.g., the Stein
+gradient estimators [50, 69, 98], have mainly been used to
+estimate the score of a single distribution at its own samples.
+In contrast, we estimate the scores of both the generated and
+the target distributions, and extrapolate the score of the tar-
+get distribution at the generated samples. NKSME admits a
+closed-form solution, requires no additional network, and is
+defined on the whole space, which makes this extrapolation
+possible.
+Moreover, NKSME estimates the score ∇log r of each
+distribution r ∈{p, q} itself, rather than the score of a
+kernel-smoothed version r ∗kτ as kernel density plug-in es-
+timators do. The kernel only determines the RKHS in which
+the score is sought, and is never convolved with the distri-
+bution, so the KL objective is left unchanged. NKSME is
+also computationally efficient. Rather than placing one ker-
+nel at every sample, it approximates the scores in a flexible
+small space, spanned by kernels centered at a few random
+samples, whose number can be chosen independently of the
+number of samples. Its cost thus grows nearly linearly with
+the number of samples, whereas that of the drifting field
+grows quadratically, which allows large mini-batches at a
+moderate cost. As in drifting models, the framework ex-
+tends naturally to the feature space of a pre-trained self-
+supervised encoder [13, 32], which is used only during
+training and adds no cost at inference.
+The resulting NKSME-based generative model copes
+with two-dimensional toy distributions, placing almost no
+samples outside their support. For image generation, we
+train pixel-space generators on CIFAR-10 for both uncon-
+ditional and class-conditional generation, and compare our
+model with drifting models that share the same generators
+and pipeline. On CIFAR-10 image generation, it performs
+comparably to drifting models, and is more flexible and
+scalable.
+2. KL-Based Generator Training with Kernel
+Score Estimation
+We derive the KL-based loss and its gradient in Section 2.1,
+NKSME in Section 2.2, the training procedure in Sec-
+tion 2.3, its relation to other score estimators in Section 2.4,
+and its implementation in image generation in Section 2.5.
+2.1. KL-Based Loss Function and Its Gradient
+Loss Function Defined by Kullback–Leibler Divergence.
+Let p and q be the target and generated distributions. We
+want to directly minimize the Kullback–Leibler (KL) diver-
+gence
+KL(q ∥p) =
+Z
+log q(x)
+p(x) dq(x)
+with respect to q. Since KL(q ∥p) ≥0 with equality if and
+only if q = p, minimizing it drives q toward p.
+More formally, assume that the distribution q is gener-
+ated by a neural network fθ : RC →RD. The input is
+ϵ ∼pϵ (e.g., Gaussian white noise of dimension C), and
+the distribution q of the output x = fθ(ϵ) ∈RD is called
+the push-forward distribution of pϵ under fθ and denoted by
+q = qθ = (fθ)∗pϵ, where (fθ)∗is called the push-forward
+induced by fθ. The goal of generative modeling is to find
+fθ such that qθ ≈p.
+Letting Lθ(x) = log qθ(x)
+p(x) , the loss function can be writ-
+ten as
+L(θ) ≜EX∼qθ [Lθ(X)] = Eϵ∼pϵ [Lθ(fθ(ϵ))] .
+(1)
+Gradients of the Loss Function.
+To minimize the loss
+function L(θ) by gradient descent
+θ(t+1) = θ(t) −η(t) · ∂L
+∂θ (θ(t)),
+(2)
+or by any other gradient-based optimizer, it is necessary to
+effectively compute its gradient. By (1), we have
+∂L
+∂θ (θ) = Eϵ∼pϵ
+∂Lθ
+∂x (fθ(ϵ)) · ∂fθ
+∂θ (ϵ)
+
+,
+(3)
+since the dependence of Lθ on θ through qθ contributes
+EX∼qθ[∂θ log qθ(X)] = 0. This gradient is also used in
+one-step distillation [55, 90] and implicit models [50, 69].
+We can estimate the expectation term on the right-hand side
+by its sample mean
+1
+N
+N
+X
+i=1
+∂Lθ
+∂x (xi) · ∂fθ
+∂θ (ϵi),
+(4)
+where ϵi ∼pϵ and xi = fθ(ϵi), i = 1, . . . , N.
+Since ∂fθ
+∂θ in (4) can be computed by backpropagation, it
+suffices to focus on the gradient
+∂Lθ
+∂x (x) = ∇log qθ(x) −∇log p(x).
+(5)
+2
+
+
+The score difference (5) is the negative velocity field of
+the Wasserstein gradient flow of KL(q ∥p) [2, 39], and a
+gradient step on θ moves the generated samples along this
+flow only through the Jacobian of fθ.
+Approximation of the Score Function as the Key Step.
+For brevity, denote by r a distribution that can be either p or
+q. The recurrent quantity in (5) is
+∇log r(x),
+(6)
+which is called the score function of r.
+Once the score
+function in (6) is effectively approximated for both p and
+q, the gradient ∂Lθ
+∂x can be approximated as the difference
+between the two score functions. However, neither density
+is available in closed form. The generated distribution q
+is defined implicitly by the neural network fθ, and the tar-
+get distribution p is known only through data. Moreover,
+since q changes after every update of θ, the approximation
+is repeated in each iteration and is therefore required to be
+efficient.
+For r being either p or q, only a batch of samples zi ∼r,
+i = 1, . . . , N, is available, so that the problem reduces to
+a score matching problem, for which we develop efficient
+methods in Section 2.2.
+2.2. Nonparametric Kernel Score Matching
+Consider the following score matching problem,
+min
+ˆs
+EX∼r
+
+∥∇log r(X) −ˆs(X)∥2
+,
+(7)
+where ˆs(x) = (ˆs1(x), . . . , ˆsD(x))T is an approximation of
+∇log r(x) and each ˆsd(x) is assumed to be in an appro-
+priate function space H. Under mild boundary conditions,
+integration by parts shows that (7) is equivalent, up to an
+additive constant independent of ˆs, to the problem [38]
+min
+ˆs
+D
+X
+d=1
+EX∼r
+
+(ˆsd(X))2 + 2 ∂ˆsd
+∂xd (X)
+
+.
+(8)
+We replace the expectation (8) with the sample mean on
+zk ∼r, k = 1, . . . , N.
+min
+ˆs
+1
+N
+D
+X
+d=1
+N
+X
+k=1
+
+(ˆsd(zk))2 + 2 ∂ˆsd
+∂xd (zk)
+
+.
+(9)
+Let H be the reproducing kernel Hilbert space (RKHS)
+spanned by M basis functions h1, . . . , hM, whose choice is
+discussed in Section 2.3, with the inner product ⟨hi, hj⟩H =
+δij. The number M of basis functions need not equal the
+number N of samples. Provided that h1, . . . , hM are lin-
+early independent, this is the RKHS with the reproduc-
+ing kernel kM(x, y) = PM
+j=1 hj(x) hj(y).
+Denote by
+h = (h1, . . . , hM) the row vector of basis functions, and
+by HD the space of vector fields ˆs = (ˆs1, . . . , ˆsD)T with
+ˆsd ∈H, d = 1, . . . , D. To avoid overfitting and numer-
+ical instability, we consider the regularized version of the
+problem given by
+min
+ˆs
+1
+N
+D
+X
+d=1
+N
+X
+k=1
+
+(ˆsd(zk))2 + 2 ∂ˆsd
+∂xd (zk)
+
++ λ
+D
+X
+d=1
+∥ˆsd∥2
+H.
+(10)
+Since ˆsd ∈H, we can write
+ˆs = hΘ
+(11)
+for Θ ∈RM×D. Since ⟨hi, hj⟩H = δij, the regularization
+term satisfies PD
+d=1 ∥ˆsd∥2
+H = ∥Θ∥2
+F . Let
+H =
+
+
+
+h1(z1)
+· · ·
+hM(z1)
+...
+...
+...
+h1(zN)
+· · ·
+hM(zN)
+
+
+∈RN×M,
+and K =
+1
+N HT H ∈RM×M. Further let G ∈RD×M be
+given by
+G = 1
+N
+N
+X
+k=1
+
+
+
+∂h1
+∂x1 (zk)
+· · ·
+∂hM
+∂x1 (zk)
+...
+...
+...
+∂h1
+∂xD (zk)
+· · ·
+∂hM
+∂xD (zk)
+
+
+.
+Substituting (11) into (10), we can write (10) as
+min
+Θ
+1
+N ∥HΘ∥2
+F + 2Tr(GΘ) + λ∥Θ∥2
+F ,
+(12)
+where ∥· ∥F denotes the Frobenius norm. Since K is pos-
+itive semi-definite and λ > 0, problem (12) is strictly con-
+vex, and setting its gradient to zero gives the unique closed-
+form solution
+Θ∗= −(K + λI)−1GT .
+(13)
+Then by (11), the approximation can be written as
+ˆs = hΘ∗= −h(K + λI)−1GT .
+(14)
+It is called the nonparametric kernel score matching es-
+timator (NKSME). Computing NKSME thus amounts to
+forming K and G and solving one M × M linear system,
+whose cost is analyzed in the supplementary material. Since
+NKSME is a finite linear combination of the basis functions,
+it is defined on all of RD.
+Remark (Effect of the Regularization).
+Since K is sym-
+metric and positive semi-definite, it has an eigenvalue de-
+composition K = PM
+m=1 σmumuT
+m with eigenvalues σ1 ≥
+3
+
+
+· · · ≥σM ≥0 and orthonormal eigenvectors u1, . . . , uM ∈
+RM, so that (13) becomes
+Θ∗= −
+M
+X
+m=1
+1
+σm + λ umuT
+mGT .
+(15)
+Without regularization, the component of GT along um
+would be divided by σm =
+1
+N ∥Hum∥2, which is small
+when the combination hum of basis functions nearly van-
+ishes at all samples. For the Gaussian kernel, the eigenval-
+ues of K decay rapidly, so that these components would am-
+plify the sampling noise in G. The regularization replaces
+1/σm by 1/(σm + λ), which leaves the components with
+σm ≫λ almost unchanged and damps those with σm ≪λ
+by the factor σm/(σm+λ). Hence λ acts as a soft threshold
+on the spectrum of K and trades the variance of the estima-
+tor for a bias toward zero. Since σ1 ≤∥K∥F ≤
+√
+Mσ1,
+choosing λ proportional to ∥K∥F , as in Section 2.3, places
+this threshold relative to the largest eigenvalue, indepen-
+dently of the scale of K. A spectral-filter interpretation of
+NKSME is given in the supplementary material.
+Remark (Comparison with Stein Gradient Estimators).
+The Stein gradient estimator and its spectral extension [50,
+69, 98] also solve the empirical score matching problem in
+an RKHS, with kernels centered at the samples and a reg-
+ularization on the spectrum of the kernel matrix, but they
+estimate the score of a single distribution, mainly at its own
+samples. In contrast, we use NKSME to estimate the scores
+of two distributions, the generated and the target one, in a
+common basis, and only their difference enters the training,
+evaluated at the generated samples.
+2.3. Training with NKSME
+Score Estimators for the Target and Generated Distri-
+butions.
+At each iteration, we have the generated sam-
+ples xi = fθ(ϵi), i = 1, . . . , Nq, and the target samples
+yk ∼p, k = 1, . . . , Np, so that N = Nq in (4). Applying
+NKSME of Section 2.2 to the generated samples, i.e., with
+zk = xk and N = Nq, and to the target samples, i.e., with
+zk = yk and N = Np, we obtain the estimators ˆsq = hΘ∗
+q
+and ˆsp = hΘ∗
+p of ∇log q and ∇log p, where
+Θ∗
+q = −(Kq + λqI)−1GT
+q ,
+Θ∗
+p = −(Kp + λpI)−1GT
+p ,
+(16)
+and the subscripts indicate that H, K, G and the regulariza-
+tion parameter λ are computed from the generated samples
+and from the target samples, respectively. Both estimators
+use the same basis functions h = (h1, . . . , hM), which we
+specify next.
+The Choice of RKHS.
+We choose the basis functions
+hj(x) = ψ(x −cj), j = 1, . . . , M, for a translation-
+invariant kernel ψ and centers c1, . . . , cM ∈RD, where
+the number of centers satisfies M ≤min(Np, Nq). For
+simplicity, we focus on the Gaussian kernel ψ = kτ with
+kτ(x) = exp(−∥x∥2/τ) and bandwidth τ > 0 throughout
+the rest of this work. We emphasize that the same basis h is
+used for both ˆsp and ˆsq. Consequently, both estimators lie
+in the same space HD, and the estimated score difference
+ˆsq −ˆsp = h(Θ∗
+q −Θ∗
+p) is a single element of this space.
+Since NKSME is defined on all of RD, ˆsp can be evaluated
+at the generated samples, which are not among the target
+samples.
+A key advantage of NKSME is that the space in which
+the scores are approximated can be chosen flexibly and
+kept small.
+We restrict the number of centers to M ≤
+min(Np, Nq), and in some cases M ≪min(Np, Nq), in
+order to reduce the computation. The linear systems in (16)
+are of size M × M, so that with few centers they are cheap
+to form and to solve, as analyzed below.
+More centers
+than samples would not help either, since Kp and Kq are
+built from Np and Nq samples and thus have rank at most
+min(M, Np) and min(M, Nq), respectively.
+Specifically, the centers are drawn at random from the
+current mini-batches, ⌊M/2⌋of them among the generated
+samples and the others among the target samples, and they
+are redrawn at every iteration. The two halves play comple-
+mentary roles. The centers at the generated samples resolve
+the region where the score difference is evaluated, whereas
+those at the target samples cover the region where the data
+lie, even when the two distributions overlap little. Other
+choices of the basis are possible, in which all centers are
+drawn among the generated samples only or among the tar-
+get samples only. These choices are compared in the abla-
+tion studies of Section 3.4.
+The Choice of Hyperparameters.
+The bandwidth is set
+to
+τ = κ ·
+1
+NqNp
+Nq
+X
+i=1
+Np
+X
+k=1
+∥xi −yk∥2,
+i.e., a temperature parameter κ > 0 times the average
+squared distance between the generated and the target sam-
+ples. Since τ is computed from the current mini-batches,
+the bandwidth adapts to the scale of the two distributions
+and to the distance between them as the generated distribu-
+tion changes during training. The regularization parameters
+are set to λq = λ0∥Kq∥F and λp = λ0∥Kp∥F , respectively,
+with a relative regularization factor λ0 > 0. Since τ scales
+with the squared distances, K and hence λq and λp are in-
+variant to a rescaling x 7→ax of the generated and target
+samples, while G, Θ∗and the estimated score scale by 1/a,
+consistently with the true score. The only hyperparameters
+4
+
+
+are thus the temperature κ and the relative regularization
+factor λ0, which we set to λ0 = 10−6.
+Estimation of the Gradients in Stochastic Training.
+With the basis, the bandwidth and the regularization pa-
+rameters chosen, both score estimators are fully determined.
+By (5), the gradient ∂Lθ
+∂x at the generated samples in (4) is
+then estimated by gi ≜ˆsq(xi) −ˆsp(xi), i = 1, . . . , Nq.
+Since Hq contains the values of the basis functions at the
+generated samples, h(xi) is the i-th row of Hq. Hence all
+the estimates are obtained by a single matrix product with-
+out additional kernel evaluations, i.e., (g1, . . . , gNq)T =
+Hq(Θ∗
+q−Θ∗
+p) with Θ∗
+q and Θ∗
+p given in (16). Since Kq+λqI
+and Kp + λpI are symmetric and positive definite, HqΘ∗
+q
+and HqΘ∗
+p are computed by Cholesky factorizations fol-
+lowed by triangular solves, without forming the inverses
+in (16), as detailed in the supplementary material.
+Well-Posedness of the Update.
+When p and q are con-
+centrated on low-dimensional sets with little overlap, as is
+typical for images, the KL divergence (1) can be infinite and
+its gradient (5) undefined. Our training procedure, however,
+never evaluates the KL divergence itself, but only the esti-
+mated score difference ˆsq −ˆsp at the generated samples. As
+shown in Section 2.2, for any finite set of samples and any
+λ > 0, NKSME is the unique solution of (12), and it is a
+finite linear combination of Gaussian kernels. It is therefore
+finite and smooth on all of RD, even where the true score
+does not exist. The kernel and the regularization thus make
+the update well defined by restricting the class of estima-
+tors, while the score matching objective still targets ∇log p
+and ∇log q whenever they exist.
+Training Algorithm and Its Computational Complexity.
+Algorithm 1 summarizes the training procedure. Its com-
+putational cost is analyzed in the supplementary material,
+and we summarize the results here. For Nq = Np = N,
+computing the update directions with NKSME, including
+the two Cholesky factorizations of M × M matrices, costs
+O(M 2N + MND) time and O(MN + ND) memory per
+iteration. For a fixed number M of centers, the cost thus
+grows only linearly with the number N of samples. This is
+the benefit of the small space chosen above: with M ≪N,
+the cost of NKSME grows nearly linearly with N, which
+makes large problems affordable, cf. Section 3.2.
+2.4. Relation to Other Score Estimators
+The procedure above separates the training objective from
+the score estimator. The update direction is the score dif-
+ference of the KL divergence (1), and any score estimator
+can be used. We favor NKSME for two reasons. First, it is
+accurate, since it targets the scores of the unsmoothed dis-
+tributions and uses the kernel only to define the space of
+Algorithm 1 Training a one-step generator with NKSME
+Require: dataset D of samples from the target distribution
+p, noise distribution pϵ, generator fθ, sample sizes Nq
+and Np, number of centers M, temperature κ, relative
+regularization factor λ0, optimizer
+1: function KERNELMAT(z1:N; c1:M; τ)
+2:
+hj(x) ←exp(−∥x −cj∥2/τ), j = 1, . . . , M
+3:
+Hkj ←hj(zk), K ←1
+N HT H
+4:
+Gdj ←1
+N
+PN
+k=1
+∂hj
+∂xd (zk)
+5:
+return H, K, G
+6: end function
+7: for t = 0, 1, 2, . . . do
+8:
+Sample ϵi ∼pϵ and set xi ←fθ(ϵi), i = 1, . . . , Nq
+9:
+Draw yk from D, k = 1, . . . , Np
+10:
+c1:M ←⌊M/2⌋random xi and ⌈M/2⌉random yk
+11:
+τ ←κ ·
+1
+NqNp
+P
+i,k ∥xi −yk∥2
+12:
+Hq, Kq, Gq ←KERNELMAT(x1:Nq; c1:M; τ)
+13:
+·, Kp, Gp ←KERNELMAT(y1:Np; c1:M; τ)
+14:
+λq ←λ0∥Kq∥F , λp ←λ0∥Kp∥F
+15:
+Wq ←−Hq(Kq + λqI)−1GT
+q
+▷Cholesky
+16:
+Wp ←−Hq(Kp + λpI)−1GT
+p
+▷Cholesky
+17:
+(g1, . . . , gNq)T ←Wq −Wp
+▷no gradient
+18:
+b∇θL ←
+1
+Nq
+PNq
+i=1 gT
+i
+∂fθ
+∂θ (ϵi)
+▷Eq. (4)
+19:
+Update θ by the optimizer with b∇θL
+20: end for
+21: return fθ
+candidate score functions. Second, it is efficient, since its
+small space keeps the cost nearly linear in the number of
+samples. We give two examples of other kernel-based score
+estimators below.
+Kernel Density Plug-in Estimators.
+A simpler estimator
+plugs a kernel density estimator (KDE) [59, 64] into the
+score function. With samples z1, . . . , zN ∼r, the estimator
+ˆr(x) =
+1
+N
+PN
+i=1 kτ(x −zi) approximates the smoothed
+density rτ = r ∗kτ, which gives
+ˆs(x) = ∇ˆr(x)
+ˆr(x)
+=
+PN
+i=1 ∇kτ(x −zi)
+PN
+i=1 kτ(x −zi)
+.
+Using it for both p and q amounts to gradient descent on
+the smoothed objective
+R
+log qτ (x)
+pτ (x) dq(x), which does not
+resolve structure below the kernel bandwidth [9, 10, 24, 80].
+Some work trains generators directly with this plug-in score
+difference [26, 47].
+Drifting Models.
+Drifting models [16] move each gener-
+ated sample x along the drifting field Vp,q(x) = Vp(x) −
+Vq(x), where Vr(x) = P
+i k(x−zi)(zi −x)/ P
+i k(x−zi)
+for samples zi ∼r.
+For the Gaussian kernel kτ(x) =
+5
+
+
+exp(−∥x∥2/τ), Vr =
+τ
+2∇log ˆr, so that Vp,q is a pos-
+itive multiple of the KDE plug-in score difference [10,
+24, 47, 84].
+For the Laplace kernel exp(−∥x∥/τ), the
+default of [16], Vr is no longer a plug-in score but a
+positive multiple of the score of a KDE with the kernel
+(1 + ∥x∥/τ) exp(−∥x∥/τ), so that Vp,q approximates the
+score difference up to positive weights and remains effec-
+tive. Our method instead estimates the score difference by
+score matching. The drifting field costs O(N 2D) time and
+O(N 2 + ND) memory per iteration for Nq = Np = N,
+as analyzed in the supplementary material, and a low-rank
+approximation of the kernel [25] reduces this cost, which
+remains quadratic in N, whereas that of NKSME is nearly
+linear in N.
+2.5. Implementation in Image Generation
+For image generation, we apply the training procedure of
+Section 2.3 in a feature space and, for class-conditional gen-
+eration, with class labels.
+Generator Training in Feature Space.
+As in the drift-
+ing model [16], the training procedure extends directly to
+the feature space of fixed feature maps ϕℓ, e.g., at mul-
+tiple layers and locations of an encoder, by minimizing
+P
+ℓKL
+ (ϕℓ)∗q ∥(ϕℓ)∗p
+
+, where NKSME is applied sepa-
+rately to each feature map, with its own bandwidth and reg-
+ularization parameters. Accordingly, the feature-space ver-
+sion of Algorithm 1 replaces xi and yk by ϕ(xi) and ϕ(yk)
+in lines 10–13, and fθ by ϕ ◦fθ in line 18, i.e., it backprop-
+agates gi through ϕ. The feature extractors are used only
+during training.
+As feature extractors, we use pre-trained self-supervised
+models [13, 32, 70], which need not be pre-trained on each
+target dataset. In feature space, we adopt the normalization
+of the features and of the update direction from the imple-
+mentation of the drifting model [15, 16], as described in the
+supplementary material.
+Grouping and Batching.
+Algorithm 1 describes a single
+problem of Nq generated and Np target samples. As in
+the batching of the drifting model [16], a mini-batch can
+instead consist of Ng groups, for each of which we carry
+out lines 8–17 independently, with its own kernel centers,
+bandwidth and regularization parameters. The gradient in
+line 18 is then averaged over all groups and samples, and
+θ is updated once in line 19, so that the effective batch
+size is B = NgNq, with NgNq generated and NgNp tar-
+get samples. For unconditional generation, a group can be
+the global mini-batch of all GPUs (Ng = 1) or a part of it.
+Class-Conditional Generation.
+When the data are la-
+beled, the generator fθ(ϵ, c) takes the class label c as an
+Figure 1. Samples on the Swiss roll (top row) and the checker-
+board (bottom row). From left to right: the target distribution,
+Drifting, KDE plug-in and the NKSME-based model.
+additional input, and we minimize the expected KL diver-
+gence P
+c πc KL
+ qθ(· | c) ∥p(· | c)
+
+between the gener-
+ated and target distributions of each class, with class prob-
+abilities πc. By the same argument as in Section 2.1, the
+gradient of each term is determined by the score difference
+∇log q(x | c) −∇log p(x | c) at the generated samples
+of class c. We thus sample Ng class labels at each iter-
+ation, and each group contains the samples of one class,
+i.e., xi = fθ(ϵi, c) and yk drawn from the data of class c.
+Classifier-free guidance [36] can also be incorporated into
+training, as described in the supplementary material.
+3. Numerical Experiments
+We evaluate the NKSME-based model on two-dimensional
+toy distributions (Section 3.1) and on unconditional (Sec-
+tion 3.2) and class-conditional (Section 3.3) generation on
+CIFAR-10, and ablate its design choices (Section 3.4). We
+compare it with two baselines that share its generator and
+pipeline and differ only in the update direction.
+• Drifting, with the Laplace kernel exp(−∥x −y∥/τ) and
+τ = κ
+√
+D [16].
+• KDE plug-in (Section 2.4), i.e., drifting with the Gaussian
+kernel exp(−∥x −y∥2/τ) and τ = κD.
+Here κ is a temperature and D the dimension of the data or
+of the normalized features. Further details and results are
+given in the supplementary material.
+3.1. Two-Dimensional Toy Distributions
+We first illustrate that the NKSME-based model copes with
+two standard two-dimensional toy distributions, the Swiss
+roll and the checkerboard. All methods are applied directly
+in the data space and train the same MLP generator with
+batch size 500 until convergence. As shown in Figure 1, the
+NKSME-based model follows both arms of the Swiss roll
+along their whole length, including its inner end, and recov-
+ers the cells of the checkerboard. Unlike the baselines, it
+places almost no samples where the target density vanishes,
+6
+
+
+e.g., between the arms or in the empty cells. This is con-
+sistent with the zero-forcing behavior of the unsmoothed
+KL(q ∥p), whereas the kernel-smoothed target density of
+the drifting field remains positive there.
+3.2. Unconditional Image Generation on CIFAR-10
+We next evaluate the NKSME-based model on uncondi-
+tional image generation on CIFAR-10 [46], which con-
+sists of 50,000 training images of resolution 32 × 32 in
+10 classes.
+All image experiments are run on one node
+with two AMD EPYC 9655 processors (96 cores, 2.6 GHz
+each) and eight NVIDIA H200 SXM5 GPUs with 141 GB
+of memory each. Our implementation builds on the official
+code release of the drifting model and open-source imple-
+mentations [15, 16, 22, 25].
+Generator.
+The generator is a UNet that follows the ar-
+chitecture of DDPM with about 38M parameters [22, 37,
+63]. It always operates in pixel space, without a latent au-
+toencoder. Its input is Gaussian noise ϵ ∼N(0, I) of size
+3×32×32, and its output, obtained in a single forward pass,
+is an RGB image of the same size, so that C = D = 3072.
+Feature Encoders.
+As described in Section 2.5, the loss
+is computed in the feature space of a frozen encoder at mul-
+tiple layers and spatial locations [16], and NKSME is ap-
+plied separately to each feature map and location. The en-
+coders are used only during training, so that sampling re-
+quires a single evaluation of the generator. We use the fol-
+lowing two encoders.
+• DINOv3 ViT-B/16 with a small feature set, taken from the
+blocks 3, 6, 9 and 12 at input size 112×112 [25, 70]. With
+only 113 feature locations, it is efficient, and we also use
+it in the ablation studies.
+• MAE-640, the pixel-space ResNet encoder of the drift-
+ing model, with features taken from the stem, the four
+stages and every second residual block at input size 256×
+256 [15, 16, 33]. Its many multi-scale feature maps give
+a higher sample quality, at a higher computational cost.
+Settings and Evaluation Criterion.
+At each feature lo-
+cation, NKSME is applied either to a single group of all
+Nq = Np = 4096 generated and real samples of the global
+mini-batch of all GPUs, with M = 256 centers and the
+three temperatures κ ∈{0.4, 0.8, 2}, or to Ng = 8 groups
+of Nq = Np = 512 samples, one per GPU, with M = 128
+centers and κ ∈{2, 6, 16}, where the temperatures are com-
+bined as in the drifting model [16]. Both baselines are ap-
+plied to the normalized features with the three temperatures
+κ ∈{0.02, 0.05, 0.2} of [15, 16], and with the same two
+groupings. The smaller groups alleviate the computational
+cost of the drifting field, which grows quadratically with the
+group size and rapidly with the complexity of the feature
+Table 1. FID (↓), Inception Score (IS, ↑) and wall-clock time per
+training step (s, ↓) of unconditional image generation on CIFAR-
+10 with a single network evaluation, for different feature encoders,
+where Ng is the number of groups, Nq = Np the number of gener-
+ated and real samples per group (Section 2.5) and M the number
+of centers of NKSME. All methods use the same generator and
+20,000 training steps, and “–” marks quantities that do not ap-
+ply. The best FID for each grouping and encoder is in bold. ∗Not
+trained because of its computational cost; only the time per step is
+measured.
+DINOv3 ViT-B/16
+MAE-640
+Method
+Ng Nq
+M FID↓IS↑Time↓FID↓IS↑Time↓
+Drifting [16] 8
+512
+–
+5.12 9.83
+0.18
+4.83 9.70 1.70
+1 4096
+–
+3.55 9.91
+0.28
+–∗
+–∗
+14.36
+KDE
+plug-in
+8
+512
+–
+5.93 10.23 0.18
+4.67 9.80 1.72
+1 4096
+–
+3.75 10.06 0.28
+–∗
+–∗
+14.39
+NKSME
+(ours)
+8
+512 128 6.85 9.78
+0.18
+6.08 9.15 2.15
+1 4096 256 3.55 10.20 0.20
+3.41 9.69 4.31
+encoder, e.g., with the many high-dimensional feature maps
+of MAE-640. We evaluate sample quality by the Fr´echet
+Inception distance (FID) against the training set and the In-
+ception Score (IS), both computed with 50,000 generated
+samples [35, 68].
+Results.
+Table 1 reports the results of all methods for each
+encoder. Larger groups markedly improve all three meth-
+ods, while our NKSME-based model benefits more than
+both the baselines. Moreover, the NKSME-based model
+keeps the cost of a larger group affordable, whereas the
+cost of the baselines grows fast with the group size. With
+MAE-640, a single group takes about 14.4 s per training
+step for both baselines, which makes their training imprac-
+tical, whereas the NKSME-based model takes 4.31 s and
+achieves the best FID, 3.41 against 4.67 for the best baseline
+with eight groups. With DINOv3 ViT-B/16, where all meth-
+ods can afford a single group, the NKSME-based model
+matches the FID of the best baseline, 3.55, and is faster,
+0.20 s against 0.28 s per step. The NKSME-based model
+thus has more potential to scale to larger batches.
+3.3. Class-Conditional Image Generation
+Next, we apply the class-conditional training of Section 2.5
+to CIFAR-10. Conditional generation lets the user control
+the generated content, e.g., through class labels or text, and
+this experiment demonstrates that the NKSME-based model
+applies to it, as a first step toward larger datasets such as
+ImageNet [14].
+Settings.
+The generator takes the class label as an addi-
+tional input, whose embedding is added to the embedding
+7
+
+
+Table 2. FID (↓), IS (↑) and time per training step (s, ↓) of class-
+conditional image generation on CIFAR-10, as in Table 1, where
+each group contains the samples of one class. The best FID for
+each grouping and encoder is in bold. ∗Not trained because of its
+computational cost; only the time per step is measured.
+DINOv3 ViT-B/16
+MAE-640
+Method
+Ng Nq
+M FID↓IS↑Time↓FID↓IS↑Time↓
+Drifting [16] 8
+512
+–
+3.27 10.27 0.18
+2.45 10.13 1.71
+1 4096 –
+3.36 9.93
+0.30
+–∗
+–∗
+14.36
+KDE
+plug-in
+8
+512
+–
+3.40 10.45 0.18
+2.48 10.22 1.71
+1 4096 –
+3.18 10.06 0.29
+–∗
+–∗
+14.39
+NKSME
+(ours)
+8
+512 128 3.68 10.45 0.18
+2.93 10.01 1.88
+1 4096 256 2.31 10.47 0.21
+2.29 9.97
+4.31
+of its fixed time input.
+Following [15, 16], each mini-
+batch consists of Ng class blocks of Np real images of one
+class and Nq = Np generated samples with the same label,
+to which NKSME is applied separately. We consider two
+groupings for all methods, Ng = 8 blocks of Nq = 512
+samples and a single block of Nq = 4096 samples, with
+M = 128 and M = 256 centers and the temperatures
+κ ∈{2, 6, 16} and κ ∈{0.8, 2, 6} for NKSME, respec-
+tively. All other settings are those of Section 3.2.
+Results.
+Table 2 reports the results of the three methods,
+which use the same class blocks. With a single block and
+DINOv3 ViT-B/16, the NKSME-based model achieves the
+best FID and IS, 2.31 and 10.47, against 3.36 and 3.18 in
+FID for the baselines, and is faster, 0.21 s against 0.30 s and
+0.29 s per step, whereas with eight blocks its FID is slightly
+worse. With MAE-640, a single block is too expensive for
+the baselines, whereas the NKSME-based model trains on
+it at 4.31 s per step and achieves the best FID, 2.29, against
+2.45 for the best baseline with eight blocks.
+3.4. Ablation Studies
+Finally, we ablate the main design choices of the NKSME-
+based model on unconditional CIFAR-10 generation with
+the DINOv3 ViT-B/16 encoder, a single group of Nq =
+Np = 4096 samples (Ng = 1) and M = 128 centers,
+varying one setting at a time from this default, and report
+the results in Table 3.
+Kernel Centers.
+We draw all M centers among the gen-
+erated samples (generated) or among the real samples (real),
+instead of half among each (mix). As discussed in Sec-
+tion 2.3, the centers at the generated samples resolve the re-
+gion where the score difference is evaluated, whereas those
+at the real samples cover the region of the data. Mixing the
+centers gives the best FID, 4.98, against 6.92 and 7.48 with
+Table 3. Ablation studies on unconditional CIFAR-10 generation
+with the DINOv3 ViT-B/16 encoder. The default setting of the
+NKSME-based model is marked by †, and the best FID and IS of
+each ablation are in bold.
+Ablation
+Setting
+FID↓
+IS↑
+Kernel
+centers
+Generated
+6.92
+9.52
+Real
+7.48
+11.35
+Mix†
+4.98
+10.28
+Number of
+centers M
+16
+7.75
+9.98
+32
+6.14
+10.08
+64
+5.71
+10.25
+128†
+4.98
+10.28
+Regularization
+λ0
+5 × 10−7
+6.92
+9.88
+10−6†
+4.98
+10.28
+10−5
+5.09
+9.69
+Temperature κ
+0.4
+6.47
+9.32
+0.8
+5.64
+9.53
+2
+6.69
+9.88
+{0.4, 0.8, 2}†
+4.98
+10.28
+generated and real centers only, which indicates that both
+roles are needed.
+Number of Centers.
+We vary the number of centers from
+M = 16 to M = 128. More centers enlarge the space of
+candidate scores, at a cost that grows as O(M 2N +MND).
+The FID decreases steadily from 7.75 at M = 16 to 4.98
+at M = 128, and the IS increases slightly, so that within
+the tested range a larger space yields a better estimate of the
+score difference.
+Regularization.
+We vary the relative regularization factor
+from λ0 = 5 × 10−7 to λ0 = 10−5; for λ0 = 10−7, the
+matrices are already numerically singular and the Cholesky
+factorization fails in single precision. A smaller λ0 keeps
+more of the spectrum of K (Section 2.2), at the price of
+a less stable estimator. The default λ0 = 10−6 gives the
+best FID and IS. Halving it raises the FID to 6.92, whereas
+increasing it tenfold raises the FID slightly, to 5.09, and
+lowers the IS to 9.69, since stronger regularization filters
+out more eigendirections.
+Temperature.
+We compare the default combination of
+the temperatures κ ∈{0.4, 0.8, 2}, which set the band-
+width τ relative to the average squared distance between
+the generated and real samples, with each single tempera-
+ture. Every single temperature gives a worse FID than the
+combination, the best one being κ = 0.8 with 5.64, against
+4.98 for the combination, which also gives the highest IS.
+The bandwidths of different temperatures thus complement
+each other, as in the drifting model [16].
+8
+
+
+4. Discussion
+Several directions could further improve the method. First,
+replacing the closed-form solution by iterative spectral reg-
+ularization [98], such as Landweber iteration, would avoid
+the linear solve and attain faster convergence rates, and its
+first iterate is an unnormalized kernel average of displace-
+ments, as in MMD gradient flows [3], which drifting nor-
+malizes by the kernel density. Second, extending the theory
+of Nystr¨om and random-feature approximations [65, 66] to
+our centers drawn from both distributions and our ridge on
+the coefficients would guide the choice of M, κ and λ0
+through controlling the number of effective eigendirections
+of K. Third, replacing the Gaussian kernel by a better ker-
+nel, e.g., a multi-scale kernel that combines several band-
+widths, would provide both long-range attraction toward the
+data and fine-scale resolution within one estimator.
+Use of LLMs
+Large language model assistants (Claude and GPT) were
+used to edit the text, search the literature, check derivations
+numerically and write parts of the code. All content was
+verified by the authors, who take full responsibility for it.
+References
+[1] Michael S. Albergo and Eric Vanden-Eijnden.
+Building
+normalizing flows with stochastic interpolants. In Interna-
+tional Conference on Learning Representations (ICLR), Ki-
+gali, Rwanda, 2023. 1, 13
+[2] Luigi Ambrosio, Nicola Gigli, and Giuseppe Savar´e. Gradi-
+ent Flows in Metric Spaces and in the Space of Probability
+Measures. Birkh¨auser, Basel, Switzerland, 2 edition, 2008.
+3
+[3] Michael Arbel, Anna Korba, Adil Salim, and Arthur Gretton.
+Maximum mean discrepancy gradient flow. In Advances in
+Neural Information Processing Systems (NeurIPS), Vancou-
+ver, BC, Canada, 2019. 9
+[4] Martin Arjovsky, Soumith Chintala, and L´eon Bottou.
+Wasserstein generative adversarial networks.
+In Interna-
+tional Conference on Machine Learning (ICML), pages 214–
+223, Sydney, NSW, Australia, 2017. 13
+[5] Krishnakumar Balasubramanian.
+Finite-particle conver-
+gence rates for conservative and non-conservative drifting
+models. arXiv preprint arXiv:2605.22795, 2026. 13
+[6] Frank Bauer, Sergei Pereverzev, and Lorenzo Rosasco. On
+regularization algorithms in learning theory. Journal of Com-
+plexity, 23(1):52–72, 2007. 17
+[7] Mikołaj Bi´nkowski, Danica J. Sutherland, Michael Arbel,
+and Arthur Gretton. Demystifying MMD GANs. In Interna-
+tional Conference on Learning Representations (ICLR), Van-
+couver, BC, Canada, 2018. 13
+[8] Andrew Brock, Jeff Donahue, and Karen Simonyan. Large
+scale GAN training for high fidelity natural image synthe-
+sis. In International Conference on Learning Representa-
+tions (ICLR), New Orleans, LA, USA, 2019. 13
+[9] Drake Brown, Yuhao Huang, Shih-Hsin Wang, and Bao
+Wang.
+Second order drifting models.
+arXiv preprint
+arXiv:2608.07924, 2026. 1, 5, 13
+[10] Jiarui Cao, Zixuan Wei, and Yuxin Liu.
+Gradient flow
+drifting:
+Generative modeling via Wasserstein gradient
+flows of KDE-approximated divergences.
+arXiv preprint
+arXiv:2603.10592, 2026. 1, 5, 6, 13
+[11] Wenhan Cao, Keyu Yan, and Lin Zhao.
+One-step sam-
+pler for Boltzmann distributions via drifting. arXiv preprint
+arXiv:2603.17579, 2026. 13
+[12] Andrea Caponnetto and Ernesto De Vito.
+Optimal rates
+for the regularized least-squares algorithm. Foundations of
+Computational Mathematics, 7(3):331–368, 2007. 17
+[13] Ting Chen, Simon Kornblith, Mohammad Norouzi, and Ge-
+offrey Hinton. A simple framework for contrastive learn-
+ing of visual representations. In International Conference on
+Machine Learning (ICML), pages 1597–1607, 2020. 2, 6
+[14] Jia Deng, Wei Dong, Richard Socher, Li-Jia Li, Kai Li,
+and Li Fei-Fei. ImageNet: A large-scale hierarchical image
+database. In IEEE Conference on Computer Vision and Pat-
+tern Recognition (CVPR), pages 248–255, Miami, FL, USA,
+2009. 7
+[15] Mingyang Deng, He Li, Tianhong Li, Yilun Du, and Kaim-
+ing He.
+Generative modeling via drifting: JAX release.
+GitHub repository, 2026. 6, 7, 8, 23, 24, 25, 26
+[16] Mingyang Deng, He Li, Tianhong Li, Yilun Du, and Kaim-
+ing He. Generative modeling via drifting. In Advances in
+Neural Information Processing Systems (NeurIPS), Atlanta,
+GA, USA, 2026. 1, 5, 6, 7, 8, 13, 14, 23, 24, 25, 26, 27
+[17] Laurent Dinh, David Krueger, and Yoshua Bengio. NICE:
+Non-linear independent components estimation.
+In Inter-
+national Conference on Learning Representations (ICLR),
+Workshop Track, San Diego, CA, USA, 2015. 13
+[18] Laurent Dinh, Jascha Sohl-Dickstein, and Samy Bengio.
+Density estimation using Real NVP. In International Confer-
+ence on Learning Representations (ICLR), Toulon, France,
+2017. 13
+[19] Ronald G. Douglas.
+On majorization, factorization, and
+range inclusion of operators on Hilbert space. Proceedings of
+the American Mathematical Society, 17(2):413–415, 1966.
+22
+[20] Gintare Karolina Dziugaite, Daniel M. Roy, and Zoubin
+Ghahramani. Training generative neural networks via max-
+imum mean discrepancy optimization.
+In Conference on
+Uncertainty in Artificial Intelligence (UAI), Amsterdam,
+Netherlands, 2015. 1, 13
+[21] Bradley Efron. Tweedie’s formula and selection bias. Jour-
+nal of the American Statistical Association, 106(496):1602–
+1614, 2011. 14
+[22] Elliot. Driftin: Single-step image generation via drift fields.
+GitHub repository, 2026. 7, 23, 25, 26
+[23] Heinz W. Engl, Martin Hanke, and Andreas Neubauer. Reg-
+ularization of Inverse Problems. Kluwer Academic Publish-
+ers, Dordrecht, The Netherlands, 1996. 17
+[24] Maria Esteban-Casadevall,
+Jorge Carrasco-Pollo,
+Max
+Welling, Jan-Willem van de Meent, Erik J. Bekkers, and
+Floor Eijkelboom.
+Kernel-gradient drifting models.
+In
+9
+
+
+ICML 2026 Workshop on Structured Probabilistic Infer-
+ence & Generative Modeling, Seoul, South Korea, 2026.
+arXiv:2605.10727. 1, 5, 6, 13
+[25] Ali Falahati, Elliot Creager, Gautam Kamath, and Shub-
+hankar Mohapatra. DriftXpress: Faster drifting models via
+projected RKHS fields. arXiv preprint arXiv:2605.12183,
+2026. 6, 7, 13, 23, 25
+[26] Leonard T. Franz, Sebastian Hoffmann, Tim Weiland, Bern-
+hard Sch¨olkopf, and Georg Martius. Drifting fields are not
+conservative. In Advances in Neural Information Processing
+Systems (NeurIPS), Sydney, NSW, Australia, 2026. 5, 13, 14
+[27] Zhengyang Geng, Mingyang Deng, Xingjian Bai, J. Zico
+Kolter, and Kaiming He. Mean flows for one-step genera-
+tive modeling. In Advances in Neural Information Process-
+ing Systems (NeurIPS), San Diego, CA, USA, 2025. 1, 13,
+27
+[28] Ian Goodfellow, Jean Pouget-Abadie, Mehdi Mirza, Bing
+Xu, David Warde-Farley, Sherjil Ozair, Aaron Courville,
+and Yoshua Bengio.
+Generative adversarial nets.
+In Ad-
+vances in Neural Information Processing Systems (NeurIPS),
+Montr´eal, QC, Canada, 2014. 1, 13
+[29] Arthur Gretton, Karsten M. Borgwardt, Malte J. Rasch,
+Bernhard Sch¨olkopf, and Alexander Smola. A kernel two-
+sample test.
+Journal of Machine Learning Research, 13:
+723–773, 2012. 13
+[30] Arthur Gretton, Li Kevin Wenliang, Alexandre Galashov,
+James Thornton, Valentin De Bortoli, and Arnaud Doucet.
+On the Wasserstein gradient flow interpretation of drifting
+models. arXiv preprint arXiv:2605.05118, 2026. 13
+[31] Jiaqi Han, Puheng Li, Qiushan Guo, Renyuan Xu, Ste-
+fano Ermon, and Emmanuel J. Cand`es.
+One-step genera-
+tive modeling via Wasserstein gradient flows. arXiv preprint
+arXiv:2605.11755, 2026. 1, 13
+[32] Kaiming He, Haoqi Fan, Yuxin Wu, Saining Xie, and Ross
+Girshick. Momentum contrast for unsupervised visual rep-
+resentation learning. In IEEE/CVF Conference on Computer
+Vision and Pattern Recognition (CVPR), pages 9729–9738,
+2020. 2, 6
+[33] Kaiming He, Xinlei Chen, Saining Xie, Yanghao Li, Piotr
+Doll´ar, and Ross Girshick. Masked autoencoders are scalable
+vision learners. In Proceedings of the IEEE/CVF Conference
+on Computer Vision and Pattern Recognition (CVPR), pages
+16000–16009, New Orleans, LA, USA, 2022. 7, 25
+[34] Ping He, Om Khangaonkar, Hamed Pirsiavash, Yikun Bai,
+and Soheil Kolouri.
+Sinkhorn-drifting generative models.
+arXiv preprint arXiv:2603.12366, 2026. 13
+[35] Martin Heusel, Hubert Ramsauer, Thomas Unterthiner,
+Bernhard Nessler, and Sepp Hochreiter. GANs trained by a
+two time-scale update rule converge to a local Nash equilib-
+rium. In Advances in Neural Information Processing Systems
+(NeurIPS), Long Beach, CA, USA, 2017. 7, 26
+[36] Jonathan Ho and Tim Salimans.
+Classifier-free diffusion
+guidance. In NeurIPS 2021 Workshop on Deep Generative
+Models and Downstream Applications, 2021. 6, 26
+[37] Jonathan Ho, Ajay Jain, and Pieter Abbeel. Denoising dif-
+fusion probabilistic models. In Advances in Neural Informa-
+tion Processing Systems (NeurIPS), pages 6840–6851, 2020.
+1, 7, 13, 25, 27
+[38] Aapo Hyv¨arinen. Estimation of non-normalized statistical
+models by score matching.
+Journal of Machine Learning
+Research, 6:695–709, 2005. 2, 3, 13, 15
+[39] Richard Jordan, David Kinderlehrer, and Felix Otto.
+The
+variational formulation of the Fokker–Planck equation.
+SIAM Journal on Mathematical Analysis, 29(1):1–17, 1998.
+3
+[40] Tero Karras, Samuli Laine, and Timo Aila. A style-based
+generator architecture for generative adversarial networks.
+In IEEE/CVF Conference on Computer Vision and Pattern
+Recognition (CVPR), pages 4401–4410, Long Beach, CA,
+USA, 2019. 1, 13
+[41] Tero Karras, Miika Aittala, Janne Hellsten, Samuli Laine,
+Jaakko Lehtinen, and Timo Aila.
+Training generative ad-
+versarial networks with limited data. In Advances in Neural
+Information Processing Systems (NeurIPS), 2020. 13, 27
+[42] Tero Karras, Miika Aittala, Timo Aila, and Samuli Laine.
+Elucidating the design space of diffusion-based generative
+models. In Advances in Neural Information Processing Sys-
+tems (NeurIPS), New Orleans, LA, USA, 2022. 1, 13, 27
+[43] Diederik P. Kingma and Prafulla Dhariwal.
+Glow: Gen-
+erative flow with invertible 1x1 convolutions.
+In Ad-
+vances in Neural Information Processing Systems (NeurIPS),
+Montr´eal, QC, Canada, 2018. 13
+[44] Diederik P. Kingma and Max Welling. Auto-encoding varia-
+tional Bayes. In International Conference on Learning Rep-
+resentations (ICLR), Banff, AB, Canada, 2014. 13
+[45] Juil Koo, Mingue Park, Jiwon Choi, Yunhong Min, and
+Minhyuk Sung.
+Drifting field policy: A one-step gener-
+ative policy via Wasserstein gradient flow. arXiv preprint
+arXiv:2605.07727, 2026. 13
+[46] Alex Krizhevsky. Learning multiple layers of features from
+tiny images. Technical report, University of Toronto, 2009.
+7
+[47] Chieh-Hsin Lai, Bac Nguyen, Naoki Murata, Yuhta Takida,
+Toshimitsu Uesaka, Yuki Mitsufuji, Stefano Ermon, and
+Molei Tao. A unified view of score-based and drifting mod-
+els. In ICML 2026 Workshop on Structured Probabilistic In-
+ference & Generative Modeling, Seoul, South Korea, 2026.
+arXiv:2603.07514. 1, 5, 6, 13, 14
+[48] Hak Geun Lee and Hyonho Chun. Identifiability and stability
+of generative drifting in the companion-elliptic kernel family.
+arXiv preprint arXiv:2604.24196, 2026. 13
+[49] Chun-Liang Li, Wei-Cheng Chang, Yu Cheng, Yiming Yang,
+and Barnab´as P´oczos. MMD GAN: Towards deeper under-
+standing of moment matching network. In Advances in Neu-
+ral Information Processing Systems (NeurIPS), Long Beach,
+CA, USA, 2017. 13
+[50] Yingzhen Li and Richard E. Turner. Gradient estimators for
+implicit models. In International Conference on Learning
+Representations (ICLR), Vancouver, BC, Canada, 2018. 2,
+4, 14, 17
+[51] Yujia Li, Kevin Swersky, and Richard Zemel. Generative
+moment matching networks. In International Conference on
+Machine Learning (ICML), pages 1718–1727, Lille, France,
+2015. 1, 13
+[52] Yaron Lipman, Ricky T. Q. Chen, Heli Ben-Hamu, Maxi-
+milian Nickel, and Matt Le. Flow matching for generative
+10
+
+
+modeling. In International Conference on Learning Repre-
+sentations (ICLR), Kigali, Rwanda, 2023. 1, 13, 27
+[53] Xingchao Liu, Chengyue Gong, and Qiang Liu.
+Flow
+straight and fast: Learning to generate and transfer data with
+rectified flow. In International Conference on Learning Rep-
+resentations (ICLR), Kigali, Rwanda, 2023. 1, 13
+[54] Cheng Lu and Yang Song. Simplifying, stabilizing and scal-
+ing continuous-time consistency models.
+In International
+Conference on Learning Representations (ICLR), Singapore,
+2025. 1, 13
+[55] Weijian Luo, Tianyang Hu, Shifeng Zhang, Jiacheng Sun,
+Zhenguo Li, and Zhihua Zhang. Diff-instruct: A universal
+approach for transferring knowledge from pre-trained diffu-
+sion models. In Advances in Neural Information Processing
+Systems (NeurIPS), New Orleans, LA, USA, 2023. 1, 2, 13
+[56] Stanislav Minsker. On some extensions of Bernstein’s in-
+equality for self-adjoint operators. Statistics & Probability
+Letters, 127:111–119, 2017. 21
+[57] Anton Obukhov, Maximilian Seitzer, Po-Wei Wu, Semen
+Zhydenko, Jonathan Kyl, and Elvis Yu-Jing Lin.
+High-
+fidelity performance metrics for generative models in Py-
+Torch. Zenodo, doi:10.5281/zenodo.3786539, 2020. 26
+[58] Woobin Park, Jaeyeon Kim, Yilun Du, Sitan Chen, and Bo-
+hyung Han. Are we overthinking one-step generation? arXiv
+preprint arXiv:2610.20331, 2026. 1, 13
+[59] Emanuel Parzen. On estimation of a probability density func-
+tion and mode. The Annals of Mathematical Statistics, 33(3):
+1065–1076, 1962. 5, 14
+[60] Danilo Jimenez Rezende and Shakir Mohamed. Variational
+inference with normalizing flows. In International Confer-
+ence on Machine Learning (ICML), pages 1530–1538, Lille,
+France, 2015. 13
+[61] Danilo Jimenez Rezende, Shakir Mohamed, and Daan Wier-
+stra. Stochastic backpropagation and approximate inference
+in deep generative models.
+In International Conference
+on Machine Learning (ICML), pages 1278–1286, Beijing,
+China, 2014. 13
+[62] Herbert Robbins. An empirical Bayes approach to statistics.
+In Proceedings of the Third Berkeley Symposium on Mathe-
+matical Statistics and Probability, pages 157–163, Berkeley,
+CA, USA, 1956. 14
+[63] Olaf Ronneberger, Philipp Fischer, and Thomas Brox. U-
+Net: Convolutional networks for biomedical image segmen-
+tation. In Medical Image Computing and Computer-Assisted
+Intervention (MICCAI), pages 234–241, Munich, Germany,
+2015. 7, 25
+[64] Murray Rosenblatt. Remarks on some nonparametric esti-
+mates of a density function. The Annals of Mathematical
+Statistics, 27(3):832–837, 1956. 5, 14
+[65] Alessandro Rudi and Lorenzo Rosasco. Generalization prop-
+erties of learning with random features. In Advances in Neu-
+ral Information Processing Systems (NeurIPS), Long Beach,
+CA, USA, 2017. 9, 17, 19, 21, 22, 23
+[66] Alessandro
+Rudi,
+Raffaello
+Camoriano,
+and
+Lorenzo
+Rosasco. Less is more: Nystr¨om computational regulariza-
+tion. In Advances in Neural Information Processing Systems
+(NeurIPS), Montr´eal, QC, Canada, 2015. 9, 19
+[67] Tim Salimans and Jonathan Ho. Progressive distillation for
+fast sampling of diffusion models. In International Confer-
+ence on Learning Representations (ICLR), 2022. 1, 13
+[68] Tim Salimans, Ian Goodfellow, Wojciech Zaremba, Vicki
+Cheung, Alec Radford, and Xi Chen. Improved techniques
+for training GANs. In Advances in Neural Information Pro-
+cessing Systems (NeurIPS), Barcelona, Spain, 2016. 7, 26
+[69] Jiaxin Shi, Shengyang Sun, and Jun Zhu.
+A spectral ap-
+proach to gradient estimation for implicit distributions. In In-
+ternational Conference on Machine Learning (ICML), pages
+4644–4653, Stockholm, Sweden, 2018. 2, 4, 14
+[70] Oriane Sim´eoni, Huy V. Vo, Maximilian Seitzer, Federico
+Baldassarre, Maxime Oquab, Cijo Jose, Vasil Khalidov,
+Marc Szafraniec, Seungeun Yi, Micha¨el Ramamonjisoa,
+Francisco Massa, Daniel Haziza, Luca Wehrstedt, Jianyuan
+Wang, Timoth´ee Darcet, Th´eo Moutakanni, Leonel Sentana,
+Claire Roberts, Andrea Vedaldi, Jamie Tolan, John Brandt,
+Camille Couprie, Julien Mairal, Herv´e J´egou, Patrick La-
+batut, and Piotr Bojanowski. DINOv3. Transactions on Ma-
+chine Learning Research (TMLR), 2026. 6, 7, 25
+[71] Steve Smale and Ding-Xuan Zhou.
+Learning theory esti-
+mates via integral operators and their approximations. Con-
+structive Approximation, 26(2):153–172, 2007. 17
+[72] Jascha Sohl-Dickstein, Eric Weiss, Niru Maheswaranathan,
+and Surya Ganguli.
+Deep unsupervised learning using
+nonequilibrium thermodynamics. In International Confer-
+ence on Machine Learning (ICML), pages 2256–2265, Lille,
+France, 2015. 1, 13
+[73] Jiaming Song, Chenlin Meng, and Stefano Ermon. Denois-
+ing diffusion implicit models. In International Conference
+on Learning Representations (ICLR), 2021. 1, 13
+[74] Yang Song and Prafulla Dhariwal. Improved techniques for
+training consistency models. In International Conference on
+Learning Representations (ICLR), Vienna, Austria, 2024. 13
+[75] Yang Song and Stefano Ermon. Generative modeling by es-
+timating gradients of the data distribution. In Advances in
+Neural Information Processing Systems (NeurIPS), Vancou-
+ver, BC, Canada, 2019. 1, 13
+[76] Yang Song, Sahaj Garg, Jiaxin Shi, and Stefano Ermon.
+Sliced score matching: A scalable approach to density and
+score estimation. In Conference on Uncertainty in Artificial
+Intelligence (UAI), pages 574–584, Tel Aviv, Israel, 2019. 2,
+13
+[77] Yang Song, Jascha Sohl-Dickstein, Diederik P. Kingma, Ab-
+hishek Kumar, Stefano Ermon, and Ben Poole. Score-based
+generative modeling through stochastic differential equa-
+tions. In International Conference on Learning Represen-
+tations (ICLR), 2021. 1, 13
+[78] Yang Song, Prafulla Dhariwal, Mark Chen, and Ilya
+Sutskever. Consistency models. In International Conference
+on Machine Learning (ICML), Honolulu, HI, USA, 2023. 1,
+13, 27
+[79] Bharath Sriperumbudur, Kenji Fukumizu, Arthur Gretton,
+Aapo Hyv¨arinen, and Revant Kumar. Density estimation in
+infinite dimensional exponential families.
+Journal of Ma-
+chine Learning Research, 18(57):1–59, 2017. 14, 15, 17, 22
+[80] Arthur St´ephanovitch and Eddie Aamari. Convergence rates
+for generative drifting flows: Fixed-scale obstructions and
+11
+
+
+multihead acceleration.
+arXiv preprint arXiv:2609.15193,
+2026. 1, 5, 13
+[81] Heiko Strathmann, Dino Sejdinovic, Samuel Livingstone,
+Zolt´an Szab´o, and Arthur Gretton.
+Gradient-free Hamil-
+tonian Monte Carlo with efficient kernel exponential fami-
+lies. In Advances in Neural Information Processing Systems
+(NeurIPS), Montr´eal, QC, Canada, 2015. 14
+[82] Danica J. Sutherland, Heiko Strathmann, Michael Arbel,
+and Arthur Gretton.
+Efficient and principled score esti-
+mation with Nystr¨om kernel exponential families.
+In In-
+ternational Conference on Artificial Intelligence and Statis-
+tics (AISTATS), pages 652–660, Lanzarote, Canary Islands,
+Spain, 2018. 14, 17
+[83] Joel A. Tropp. User-friendly tail bounds for sums of random
+matrices. Foundations of Computational Mathematics, 12
+(4):389–434, 2012. 22
+[84] Erkan Turan, Nicolas Dufour, and Maks Ovsjanikov. Gener-
+ative drifting is secretly score matching: a spectral and vari-
+ational perspective. arXiv preprint arXiv:2603.09936, 2026.
+1, 6, 13
+[85] Arash Vahdat and Jan Kautz. NVAE: A deep hierarchical
+variational autoencoder. In Advances in Neural Information
+Processing Systems (NeurIPS), 2020. 13
+[86] Pascal Vincent. A connection between score matching and
+denoising autoencoders. Neural Computation, 23(7):1661–
+1674, 2011. 2, 13
+[87] Andre Wibisono, Yihong Wu, and Kaylee Yingxi Yang. Op-
+timal score estimation via empirical Bayes smoothing. In
+Conference on Learning Theory (COLT), Edmonton, AB,
+Canada, 2024. 14
+[88] Liang Xu, Diego Caviedes-Nozal, W. Bastiaan Kleijn,
+Longfei Felix Yan,
+and Rasmus Kongsgaard Olsson.
+DriftSE: Speech enhancement with generative drifting. arXiv
+preprint arXiv:2609.12252, 2026. 13
+[89] Liang Xu, Diego Caviedes-Nozal, W. Bastiaan Kleijn,
+Longfei Felix Yan, and Rasmus Kongsgaard Olsson. Speech
+enhancement based on drifting models. In Proceedings of In-
+terspeech, pages 1369–1374, Sydney, NSW, Australia, 2026.
+13
+[90] Tianwei Yin, Micha¨el Gharbi, Richard Zhang, Eli Shecht-
+man, Fr´edo Durand, William T. Freeman, and Taesung Park.
+One-step diffusion with distribution matching distillation.
+In IEEE/CVF Conference on Computer Vision and Pattern
+Recognition (CVPR), Seattle, WA, USA, 2024. 1, 2, 13, 27
+[91] Doudou Zhang, Wenwen Hou, Yilin Chen, and Qi Chen.
+Learning discriminative geometry for drifting models. arXiv
+preprint arXiv:2610.04703, 2026. 13
+[92] Guoqiang
+Zhang,
+Kenta
+Niwa,
+and
+W.
+Bastiaan
+Kleijn.
+Lookahead drifting model.
+arXiv preprint
+arXiv:2605.04060, 2026. 13
+[93] Jiaru Zhang, Zeyun Deng, Juanwu Lu, Ziran Wang, and Ruqi
+Zhang. Analytical correction for subsampling bias in drift-
+ing models. In Advances in Neural Information Processing
+Systems (NeurIPS), 2026. 13
+[94] Richard Zhang, Phillip Isola, Alexei A. Efros, Eli Shecht-
+man, and Oliver Wang. The unreasonable effectiveness of
+deep features as a perceptual metric. In IEEE/CVF Confer-
+ence on Computer Vision and Pattern Recognition (CVPR),
+pages 586–595, Salt Lake City, UT, USA, 2018. 27
+[95] Yuan Zhang, Chenyi Li, Haodong Yu, Guoqing Ma, Jia-
+jun Zha, Yuanming Yang, Bo Wang, Wei Tang, Wenbo Li,
+Haoyang Huang, and Nan Duan. Teacher-feature drifting:
+One-step diffusion distillation with pretrained diffusion rep-
+resentations. arXiv preprint arXiv:2605.07327, 2026. 13
+[96] Linqi Zhou, Stefano Ermon, and Jiaming Song. Inductive
+moment matching. In International Conference on Machine
+Learning (ICML), Vancouver, BC, Canada, 2025. 13, 27
+[97] Mingyuan
+Zhou,
+Huangjie
+Zheng,
+Zhendong
+Wang,
+Mingzhang Yin, and Hai Huang. Score identity distillation:
+Exponentially fast distillation of pretrained diffusion mod-
+els for one-step generation. In International Conference on
+Machine Learning (ICML), Vienna, Austria, 2024. 1, 13
+[98] Yuhao Zhou, Jiaxin Shi, and Jun Zhu. Nonparametric score
+estimators. In International Conference on Machine Learn-
+ing (ICML), pages 11513–11522, 2020. 2, 4, 9, 14, 15, 16,
+17, 18, 19, 22
+12
+
+
+Supplementary Material
+A. Related Works
+A.1. Generative Models
+Diffusion- and Flow-Based Models.
+Diffusion mod-
+els [37, 72, 75, 77] learn the score of the data distribution
+at a continuum of noise levels and generate by reversing a
+noising process, while flow matching [1, 52, 53] regresses
+the velocity field of a path from noise to data. Sampling
+requires integrating an SDE or ODE with many network
+evaluations, which better samplers [42, 73] reduce but do
+not remove.
+Distillation-Based Methods.
+These methods compress a
+pre-trained multi-step model into a few-step or one-step
+generator, e.g., by progressive distillation [67], consistency
+distillation [54, 78], or distribution matching [55, 90, 97].
+The latter train the student to match the teacher’s distribu-
+tion under a score-based divergence, such as a KL diver-
+gence between noise-perturbed distributions [55, 90] or a
+Fisher divergence [97], using the teacher’s score for the tar-
+get distribution and an auxiliary score network, trained on-
+line, for the student. All of these methods require a pre-
+trained diffusion teacher, which must be trained before the
+one-step generator can be distilled from it. In contrast, our
+method trains a one-step generator from scratch on data,
+without any teacher.
+One-Step Methods Trained from Scratch.
+GANs [4, 7,
+8, 28, 40, 41, 49] train the generator against a jointly trained
+discriminator, which provides its learning signal. VAEs [44,
+61, 85] learn an encoder and a decoder by maximizing an
+evidence lower bound, which gives stable training and a
+structured latent space. Normalizing flows [17, 18, 43, 60]
+use invertible networks with tractable Jacobian determi-
+nants, which allows exact likelihood training. Consistency
+training [54, 74, 78] learns a consistency function that maps
+every point of a diffusion trajectory to its origin by enforc-
+ing self-consistency between adjacent noise levels on data,
+without distillation from a pre-trained teacher, which en-
+ables one-step generation. Mean flows [27] learn the aver-
+age velocity of a flow-matching path, so that a single net-
+work evaluation maps noise to data. In contrast to these
+methods, which rely on an additional network, an architec-
+tural constraint, a learned consistency function or a learned
+velocity field, our method trains an unconstrained generator
+directly along a score difference that is computed in closed
+form.
+Moment matching networks [20, 51, 96] minimize the
+maximum mean discrepancy (MMD) [29], which compares
+the generated and real distributions through their kernel
+mean embeddings. Our method instead uses kernels to esti-
+mate the score functions that define the gradient of the KL
+divergence.
+Drifting Models and Their Variants.
+Drifting mod-
+els [16] evolve the push-forward distribution through a drift-
+ing field that vanishes when the two distributions coincide,
+and achieved a state-of-the-art one-step FID on ImageNet
+256 × 256 at the time of their release; since then, one-
+step methods based on Wasserstein gradient flows of the
+Sinkhorn divergence [31] or on reconstruction pre-training
+followed by distributional post-training [58] have reported
+lower FIDs. Subsequent works show that, for the Gaussian
+kernel, the drifting field equals the score difference of the
+kernel-smoothed data and generated distributions [10, 24,
+47, 84], i.e., drifting descends a smoothed KL divergence
+with KDE plug-in scores. Follow-up works further study
+general radial kernels [47], non-Euclidean data [24], identi-
+fiability, i.e., whether a vanishing drifting field implies that
+the two distributions coincide [48, 84], Wasserstein gradi-
+ent flow interpretations [30, 34], the non-conservativeness
+of the drifting field [26], convergence rates [5, 80], second-
+order dynamics [9], low-rank kernel approximations [25],
+learned feature spaces [91], the bias of mini-batch estimates
+of the drifting field [93] and lookahead updates [92]. Drift-
+ing has also been applied to robot policies [45], diffusion
+distillation [95], speech enhancement [88, 89] and Boltz-
+mann sampling [11]. We share this score-difference view
+but estimate the scores of the unsmoothed p and q by kernel
+score matching, avoiding the change of objective discussed
+above.
+A.2. Score Matching Methods
+Given samples from a distribution r, the score matching
+problem is to estimate its score function ∇log r.
+Score
+matching [38] fits an estimator ˆs by minimizing the Fisher
+divergence EX∼r∥∇log r(X) −ˆs(X)∥2. Existing estima-
+tors differ mainly in how ˆs is parameterized.
+Neural Networks.
+Parameterizing ˆs by a neural network
+gives a highly expressive estimator that scales to high-
+dimensional data and generalizes across inputs, which has
+made neural score estimators the backbone of diffusion
+models [37, 75, 77]. Since score matching requires the trace
+of the Jacobian of ˆs, which is costly to evaluate for neu-
+ral networks, they are trained in practice by denoising score
+matching [86], which regresses the score of noise-perturbed
+data, or by sliced score matching [76], which replaces the
+trace by random projections. However, a neural estimator
+must itself be trained by stochastic optimization. When the
+distribution changes during training, as the generated distri-
+bution does in one-step generator training, the network has
+to track it through an inner optimization loop with an ad-
+ditional network [55, 90], at a considerable computational
+13
+
+
+cost. Since our method re-estimates both scores at every
+training step, we do not use neural score estimators.
+Nonparametric
+Methods.
+Nonparametric
+estimators
+avoid training altogether and compute the score directly
+from a batch of samples, which makes them favorable
+when the score must be re-estimated frequently.
+The
+simplest one estimates the density by kernel density
+estimation (KDE) [59, 64] with a kernel kτ of bandwidth
+τ and differentiates its logarithm, which gives a cheap
+kernel-weighted average of displacements.
+This plug-in
+estimator, however, estimates the score of the smoothed
+distribution r ∗kτ rather than that of r. Generators have
+also been trained directly with the plug-in score difference
+of the data and generated distributions [26, 47]. A closely
+related approach builds on Tweedie’s formula [21, 62].
+For Y
+= X + σξ with X
+∼r and an independent
+ξ ∼N(0, ID), the score of the smoothed distribution rσ
+satisfies ∇log rσ(y) = (E[X | Y
+= y] −y)/σ2, and
+replacing the posterior mean by its empirical counterpart
+recovers exactly the Gaussian KDE plug-in estimator.
+With a suitably shrinking bandwidth, this empirical Bayes
+estimator attains near-optimal rates for the true score [87],
+but for a fixed bandwidth it still targets the smoothed score,
+and it is tied to the Gaussian kernel.
+Another line of nonparametric methods solves the score
+matching problem via reproducing kernel Hilbert spaces
+(RKHSs). A first approach models the log-density log r
+as a function in an RKHS, which leads to kernel exponen-
+tial families fitted by regularized score matching [79], to-
+gether with low-rank and subsampled variants that reduce
+their cost [81, 82]. The score is then obtained indirectly,
+as the gradient of the fitted log-density, and these methods
+have been applied to density estimation and Hamiltonian
+Monte Carlo [79, 81, 82].
+A second approach, closer to ours and which we refer to
+as nonparametric kernel score estimation, models the score
+∇log r directly as a vector-valued function in an RKHS, fit-
+ting each of its components instead of deriving them from
+a single log-density. Examples include the Stein gradient
+estimator [50], its spectral extension [69], and their unifi-
+cation as regularized nonparametric regression [98]. These
+estimators have mainly been used to estimate the score of a
+single implicit model distribution, e.g., to obtain the gradi-
+ent of its entropy [50, 69].
+In contrast, the training of a one-step generator, whose
+entire training signal is the difference of two scores, im-
+poses two requirements. First, the scores of both the tar-
+get and the generated distributions must be estimated from
+samples. Second, the score of the target distribution must be
+evaluated at the generated samples, which are not among its
+own samples, so that the estimator must extrapolate to new
+points. To our knowledge, existing estimators of this kind
+have not been used in such a setting. NKSME meets both
+requirements. It minimizes the regularized score matching
+objective over kernels centered at a random subset of the
+generated and target samples, which are shared by both esti-
+mators, and its closed-form solution is defined on the whole
+space. Unlike the spectral extension [69], it requires nei-
+ther an eigenvalue decomposition nor a truncation of the
+eigenfunction expansion, but only Cholesky factorizations
+of small M ×M matrices and matrix multiplications, which
+run efficiently in batches on GPUs.
+B. Computational Complexity
+We analyze the cost of computing the update directions gi =
+ˆsq(xi) −ˆsp(xi) in a training step of Algorithm 1, and the
+forward and backward passes through fθ and the feature
+encoder are shared by all methods. For simplicity, let Nq =
+Np = N be the number of generated samples and of data
+samples, let M ≤N be the number of kernel centers, and
+let D be the dimension of the space in which the kernel
+is evaluated, i.e., the data space or the feature space. We
+consider the basis functions hj(x) = exp(−∥x −cj∥2/τ)
+of Section 2.3, whose centers c1, . . . , cM are drawn among
+the generated and the target samples and are shared by ˆsp
+and ˆsq.
+NKSME.
+Table 4 lists the cost of each step for one distri-
+bution r ∈{p, q}, whose samples z1, . . . , zN ∼r and the
+centers are stacked as rows of Z ∈RN×D and C ∈RM×D.
+The kernel matrix H, with Hkj = hj(zk), costs O(MND),
+and so does the divergence term
+G = −2
+Nτ
+ ZT H −CT diag(HT 1)
+
+.
+The Gram matrix K = 1
+N HT H costs O(M 2N), and Θ∗=
+−(K + λI)−1GT is obtained by a Cholesky factorization
+in O(M 3) and triangular solves in O(M 2D). All update
+directions are obtained as (g1, . . . , gN)T = Hq(Θ∗
+q−Θ∗
+p) in
+O(MND), and the bandwidth τ and λ = λ0∥K∥F cost at
+most O(MND) and O(M 2), respectively. Since M ≤N,
+the total cost is O(M 2N+MND) time and O(MN+ND)
+memory.
+Drifting and KDE plug-in.
+The two baselines of Sec-
+tion 3 differ from NKSME only in the update direction.
+Both compute the drifting field Vp,q(xi), with the Laplace
+kernel for the drifting model [16] and with the Gaussian
+kernel for the KDE plug-in estimator, so that their costs
+are identical, and all other costs of a training step are the
+same as for NKSME. For every generated sample xi, the
+drifting field compares xi with all N data samples and all
+N generated samples. It computes the two N × N matri-
+ces of pairwise squared distances, in O(N 2D) time, eval-
+uates and normalizes the kernel weights, in O(N 2) time,
+14
+
+
+and forms the kernel-weighted averages of the differences
+between samples, in O(N 2D) time. The total cost of both
+baselines is O(N 2D) time and O(N 2 + ND) memory, and
+below, the drifting field refers to both baselines.
+Comparison.
+Table 4 summarizes the costs of NKSME
+and of the baselines.
+The drifting field costs O(N 2D),
+whereas NKSME costs O(MN(M + D)), so that the cost
+of NKSME relative to that of the drifting field is of or-
+der M
+N
+ 1 + M
+D
+
+. With all generated samples as centers,
+M = N, NKSME has the same memory footprint as the
+drifting field and an additional O(N 3) term in time, which
+comes from forming K and solving the linear system, so
+its relative overhead is of order N/D.
+With fewer cen-
+ters, NKSME is cheaper than the drifting field as soon as
+M(M + D) < ND.
+In high-dimensional problems such as image generation,
+the number of centers is typically much smaller than the
+dimension D.
+For example, the DINOv3 ViT-B/16 en-
+coder produces features of dimension 768, and the MAE-
+640 encoder of dimension 640 to 5120.
+In our experi-
+ments of Sections 3.2 and 3.3, we use M = 256 centers
+for Nq = Np = 4096 samples and M = 128 centers
+for Nq = Np = 512 samples, so that the relative cost
+M
+N
+ 1 + M
+D
+
+is at most 9% and 30%, respectively, for these
+encoders.
+Grouping.
+In image generation, a mini-batch is split into
+Ng independent groups of N generated and N target sam-
+ples (Section 2.5), so that the costs of all methods are multi-
+plied by Ng. For a fixed total number Ntot = NgN of gen-
+erated samples, the drifting field costs O(NtotND), which
+grows linearly with the group size N, whereas NKSME
+costs O(NtotM(M + D)), which, for a fixed number M of
+centers per group, does not depend on how the mini-batch is
+split. Hence NKSME can use larger groups, which reduce
+the estimation error of the scores, without incurring a higher
+cost.
+Multiple features and temperatures.
+In feature space,
+the procedure above is applied independently at every spa-
+tial location of every feature map (Appendix E.2) and for
+every temperature, so that, with L locations in total and
+Nκ temperatures, the costs of all methods are further multi-
+plied by LNκ. For encoders with many large feature maps,
+the update directions become a substantial part of a train-
+ing step, so that the lower cost of NKSME translates into
+a shorter training step than that of the drifting field with a
+single group of the same size, as reflected in the measured
+times of Table 1.
+NKSME
+Drifting /
+KDE plug-in
+Kernel matrix
+O(MND)
+O(N 2D)
+Divergence term G
+O(MND)
+–
+Gram matrix K
+O(M 2N)
+–
+Linear solve
+O(M 3 + M 2D)
+–
+Update direction
+O(MND)
+O(N 2D)
+Total time
+O(M 2N + MND)
+O(N 2D)
+Memory
+O(MN + ND)
+O(N 2 + ND)
+Table 4. Per-step cost of computing the update directions of one
+problem with N generated and N data samples in dimension D,
+with M ≤N kernel centers and one temperature.
+C. Identifiability of the Fixed Points
+We first ask whether training can stop only at the real dis-
+tribution p, i.e., whether a vanishing estimate of the score
+difference implies q = p. As in Appendix B, let Nq =
+Np = N be the number of generated samples and of target
+samples, and let M be the number of kernel centers. Train-
+ing uses the empirical estimators ˆsp and ˆsq computed from
+these samples and centers, which differ from their popula-
+tion versions, obtained as N, M →∞, by an estimation
+error that is analyzed in Appendix D. In this appendix, we
+consider the population estimators, which separates the ef-
+fect of the regularization from that of the sampling.
+Throughout Appendices C and D, we make the follow-
+ing regularity assumption, under which integration by parts
+holds without boundary terms. Such conditions are standard
+in score matching and in Stein’s method [38, 79, 98].
+Assumption C.1 (regularity). The densities p and q on RD
+are positive and continuously differentiable, with integrable
+gradients, and p(x), q(x) = o(∥x∥1−D) as ∥x∥→∞.
+Coefficient functions.
+The estimators ˆsp and ˆsq share the
+basis functions hj(x) = kτ(x −cj) of Section 2.3, where
+kτ(x) = exp(−∥x∥2/τ) is the Gaussian kernel. Let ρ be
+the distribution of the kernel centers, which we assume to
+have a density, e.g., ρ = 1
+2(p + q) for the centers of Sec-
+tion 2.3, and let L2(ρ)D be the space of coefficient functions
+a : RD →RD with ∥a∥2
+L2(ρ) =
+R
+∥a(c)∥2
+2 dρ(c) < ∞.
+The population counterpart of a linear combination of the
+basis functions is given by the operator Sρ, which maps
+a ∈L2(ρ)D to the vector field
+(Sρa)(x) =
+Z
+kτ(x −c) a(c) dρ(c).
+(17)
+Population
+estimators.
+NKSME
+with
+the
+centers
+c1, . . . , cM can be written as ˆs(x)
+=
+1
+M
+P
+j kτ(x −
+cj) a(cj) with the coefficients a(cj)
+=
+Mθj, where
+15
+
+
+θj
+is
+the
+j-th
+row
+of
+Θ,
+so
+that
+its
+penalty
+is
+λ∥Θ∥2
+F
+= α2 1
+M
+P
+j ∥a(cj)∥2
+2 with α2 = λ/M.
+Re-
+placing the averages over the centers and over the samples
+of a distribution r by the expectations under ρ and r,
+NKSME computed from samples of r is an empirical
+version of the population estimator sα
+r = Sρar, i.e., the
+vector field (17) with the coefficient function
+ar = arg min
+a∈L2(ρ)D EX∼r
+
+∥Sρa(X)∥2
+2 + 2 div Sρa(X)
+
++ α2∥a∥2
+L2(ρ).
+(18)
+Since the centers are shared, sα
+p and sα
+q are combinations of
+the same kernels with the same penalty.
+Theorem C.2 (identifiability).
+Let α > 0. If sα
+p = sα
+q ,
+then p = q.
+Theorem C.2 holds for every fixed α > 0, not only in the
+limit α →0, so that the fixed points of the regularized esti-
+mators, and not only those of the exact gradient (5), identify
+the target distribution.
+In practice, the update directions are only evaluated at
+the generated samples, so that training stops when gi =
+ˆsq(xi) −ˆsp(xi) = 0 for i = 1, . . . , Nq. With shared cen-
+ters, ˆsp = hΘp and ˆsq = hΘq, so that these conditions read
+Hq(Θq −Θp) = 0, where Hq ∈RNq×M is the matrix of
+the basis functions at the generated samples. If Nq ≥M,
+Hq has full column rank for generic sample positions, since
+the basis functions hj with distinct centers are linearly in-
+dependent, so that Θq = Θp and ˆsq = ˆsp on the whole
+space RD. A vanishing update at the generated samples
+thus already implies equal estimators everywhere, and The-
+orem C.2 shows that equal estimators identify the target dis-
+tribution in the population limit.
+C.1. Proof of Theorem C.2
+Since kτ ≤1 and kτ has bounded derivatives, the Cauchy–
+Schwarz inequality shows that every Sρa is continuous and
+bounded with bounded first derivatives. For r ∈{p, q},
+the objective in (18) is a continuous and strictly convex
+quadratic functional of a, so that ar is characterized by the
+first-order condition that, for all b ∈L2(ρ)D,
+EX∼r
+
+Sρb(X) · sα
+r (X)+div Sρb(X)
+
+= −α2⟨b, ar⟩L2(ρ).
+(19)
+Moreover, since the first term of the objective depends on a
+only through Sρa, ar is the coefficient function of sα
+r with
+the smallest norm, i.e., the orthogonal projection of any co-
+efficient function of sα
+r onto the orthogonal complement of
+the closed kernel of Sρ.
+Let f = sα
+p = sα
+q and u = p −q. Then ap = aq,
+so that, subtracting the first-order conditions (19) for r = p
+and r = q, the penalty terms cancel, and integration by parts
+gives, for every b ∈L2(ρ)D,
+Z
+Sρb(x) ·
+ u(x)f(x) −∇u(x)
+
+dx = 0,
+(20)
+where the boundary terms vanish because Sρb and its
+derivatives are bounded and u and ∇u are integrable. For
+each d, νd = (uf d −∂du) dx is a finite signed measure.
+Taking b with a single nonzero component bd in (20), Fu-
+bini’s theorem and the evenness of kτ give
+R
+bd(c) (kτ ∗
+νd)(c) dρ(c) = 0 for every bd ∈L2(ρ). Since kτ ∗νd is
+bounded, we may take bd = kτ ∗νd, which gives
+EC∼ρ
+
+(kτ ∗νd)(C)2
+= 0.
+Hence kτ ∗νd vanishes on a set of full ρ-measure, which
+has positive Lebesgue measure because ρ has a density.
+Since kτ is Gaussian, kτ ∗νd is real-analytic, and a real-
+analytic function that vanishes on a set of positive Lebesgue
+measure vanishes identically. Taking Fourier transforms,
+ˆkτ ˆνd = 0 with ˆkτ > 0, so that νd = 0.
+Therefore
+∇u = uf almost everywhere, and everywhere since both
+sides are continuous. For x0, x ∈RD, the function ϕ(t) =
+u(x0 + t(x −x0)) then satisfies ϕ′ = aϕ with the contin-
+uous coefficient a(t) = f(x0 + t(x −x0)) · (x −x0), so
+that ϕ(1) = ϕ(0) exp(
+R 1
+0 a(t) dt). Thus u either vanishes
+identically or vanishes nowhere. In the latter case, u has a
+constant sign by continuity, which contradicts
+R
+u dx = 0.
+Hence u = 0, i.e., p = q.
+□
+D. Convergence Rate of NKSME
+Appendix C shows that the population estimators identify
+the target distribution at any fixed α > 0. In this appendix,
+we show that, under stronger assumptions, NKSME com-
+puted from N samples of a distribution r converges to the
+true score of r as N →∞, where the number M ≤N of
+kernel centers and the regularization parameter λ are cho-
+sen depending on N, and we derive its convergence rates
+in N. Throughout, r ∈{p, q} is one of the distributions of
+Assumption C.1, with score
+sr(x) = ∇log r(x),
+(21)
+the samples z1, . . . , zN ∼r are i.i.d., and the bandwidth τ
+and the dimension D are fixed.
+Function space and operator.
+We use the RKHS frame-
+work of [98, Sections 2.1 and 3.1]. Let Hτ be the RKHS of
+the kernel (x, y) 7→kτ(x −y), in which point evaluations
+are reproduced, i.e., f(x) = ⟨f, kτ(·−x)⟩Hτ , and let HD
+τ be
+the space of vector fields f = (f 1, . . . , f D) with f d ∈Hτ,
+equipped with the inner product ⟨f, f ′⟩= P
+d⟨f d, f ′d⟩Hτ .
+We define the operator T on HD
+τ by
+Tf = EX∼r
+
+kτ(· −X)f(X)
+
+,
+16
+
+
+which is self-adjoint and positive semi-definite, with norm
+at most kτ(0) = 1.
+Source condition.
+The smoothness of the score is mea-
+sured by a source condition.
+Since T is compact, self-
+adjoint and positive semi-definite, it has an eigendecom-
+position T = P
+i µi⟨ei, ·⟩ei with µi ≥0 and orthonor-
+mal ei ∈HD
+τ , through which functions of T are defined,
+e.g., T ν = P
+i µν
+i ⟨ei, ·⟩ei for ν ≥0. The source condition
+sr = T νfr with fr ∈HD
+τ means that ⟨sr, ei⟩= µν
+i ⟨fr, ei⟩
+for all i. For ν = 0, the source condition only requires sr ∈
+HD
+τ , and a larger ν requires the components of sr along the
+eigenfunctions with small eigenvalues to be smaller, i.e., a
+score that is smoother relative to r and kτ. In particular,
+for ν′ ≤ν, the source condition with ν implies that with
+ν′, since T νfr = T ν′(T ν−ν′fr) with T ν−ν′fr ∈HD
+τ and
+∥T∥≤1.
+Assumption D.1 (source condition). For r ∈{p, q}, the
+score satisfies sr = T νfr for some fr ∈HD
+τ and ν ≥0,
+where T is defined with r.
+Source conditions are the standard way to quantify the
+smoothness of the target in the analysis of regularized ker-
+nel methods and inverse problems [6, 12, 23, 65, 71], and
+they underlie the rates of kernel score estimators [79, 98].
+For the Gaussian kernel, however, Assumption D.1 is re-
+strictive, since the functions of Hτ are smooth and vanish
+at infinity, whereas, e.g., the score of a Gaussian distribu-
+tion grows linearly. It is thus appropriate only on a bounded
+region containing the samples, and the rates below should
+be read as describing the behavior of NKSME in that region
+rather than as predictions for finite samples, as discussed in
+the scope of the analysis below.
+Full basis.
+For the full basis, the kernel centers of
+NKSME in Section 2.2 are all the samples, i.e.,
+M = N,
+cj = zj,
+j = 1, . . . , N.
+(22)
+This is the case of ˆsq and ˆsp when the kernels are centered at
+all generated samples and at all target samples, respectively.
+Theorem D.2 (full basis). Let ˆs be NKSME with the cen-
+ters (22). Under Assumptions C.1 and D.1 with ν ∈[0, 2],
+choosing λ = N ν/(ν+1), NKSME satisfies
+sup
+x∈RD ∥ˆs(x) −sr(x)∥2 = Op
+ N −
+ν
+2ν+2 
+,
+∥ˆs −sr∥L2(r) = Op
+ N −ν+1/2
+2ν+2 
+,
+ν ≤3
+2.
+The L2(r) rate of NKSME reaches Op(N −2/5) at ν =
+3/2, whereas the rates of the Stein gradient estimator [50]
+and of the kernel exponential family estimator [79] satu-
+rate at Op(N −1/3) [98, Remarks 4.3 and 4.5]. Unlike the
+bound in L2(r), which controls the error only where r has
+mass, the uniform bound controls it at every point of RD,
+including points away from the samples. Both rates satu-
+rate, i.e., they no longer improve for smoother scores, at
+ν = 2 and ν = 3
+2, respectively, because of the regulariza-
+tion (Appendix D.1). Since Assumption D.1 with a larger
+ν implies it with a smaller one, the rates of the saturation
+points apply to smoother scores.
+The full basis, however, requires forming and solving
+N × N linear systems, whose cost grows as O(N 3) (Ap-
+pendix B). To improve the efficiency, Section 2.3 uses M ≤
+min(Np, Nq) kernel centers drawn at random, and in some
+cases M ≪min(Np, Nq), so that the linear systems are
+only of size M × M. The following results show that such
+a random basis retains the convergence of NKSME.
+Random basis.
+In the setting of Section 2.3, the M ker-
+nel centers differ from the samples in general, and hj(x) =
+kτ(x −cj). We first consider centers drawn from the distri-
+bution r of the samples, independently of the samples, i.e.,
+c1, . . . , cM ∼r i.i.d.,
+independent of z1, . . . , zN. (23)
+This is the case of ˆsp with centers drawn among target
+samples only and, symmetrically, of ˆsq with centers drawn
+among generated samples only, if the samples that serve as
+centers are not used in K and G. The independence is a
+simplification of Section 2.3, where the centers are drawn
+among the samples themselves, as discussed in the scope of
+the analysis below.
+Theorem D.3 (random basis).
+Under Assumptions C.1
+and D.1 with ν ∈[ 1
+2, 3
+2], choosing λ = MN −1/(ν+1) and
+c0N (2ν+1)/(2ν+2) log N ≤M ≤N for a large enough
+constant c0, NKSME with the centers (23) satisfies
+∥ˆs −sr∥L2(r) = Op
+ N −ν+1/2
+2ν+2 
+.
+Theorem D.3 attains the L2(r) rate of Theorem D.2 with
+M ≪N centers instead of N, and with λ = MN −1/(ν+1)
+instead of N ν/(ν+1), e.g., M ≳N 2/3 log N for ν =
+1
+2.
+As in Theorem D.2, the rate saturates at ν =
+3
+2, where
+it is Op(N −2/5). For kernel exponential families, which
+model the log-density, convergence rates of score matching
+with a random subset of the samples as basis were obtained
+in [82], whereas NKSME models the score directly with
+random kernel centers.
+Mixed basis.
+The centers of Section 2.3, half of which
+are drawn among the generated samples and half among the
+target samples, follow the mixture ρ = 1
+2(p + q), which is
+shared by ˆsp and ˆsq. As for the random basis, we consider
+centers drawn independently of the samples, i.e.,
+c1, . . . , cM ∼ρ i.i.d.,
+independent of the samples, (24)
+17
+
+
+which simplifies Section 2.3 as discussed in the scope of the
+analysis below.
+Theorem D.4 (mixed basis).
+Under Assumptions C.1
+and D.1 with ν
+≥
+1
+2, choosing λ = MN −1/2 and
+c0
+√
+N log N ≤M ≤N for a large enough constant c0,
+NKSME with the centers (24) satisfies
+∥ˆsr −sr∥L2(r) = Op
+ N −1/4
+,
+r ∈{p, q}.
+Theorem D.4 is the only case in which convergence rates
+hold for both score estimators at once, and it holds whatever
+the overlap of p and q, because the distribution ρ = 1
+2(p+q)
+of the centers satisfies ρ ≥1
+2r for both r = p and r = q, so
+that the centers cover the regions of both distributions. With
+centers drawn from one distribution only, Theorem D.3
+bounds only one of the estimators, e.g., ˆsp with centers
+drawn among target samples, whereas the other one, ˆsq, is
+left without a bound, since p does not dominate q and ˆsq is
+biased toward zero where p puts little mass, as in the early
+stage of training. Since the update direction requires both
+estimators, this motivates the mixed centers of Section 2.3.
+The price is a slower rate than that of Theorem D.3, since
+only the smoothness ν = 1
+2 transfers from T to the operator
+that governs the random basis, which depends on both ρ and
+r (Appendix D.2).
+Since both estimators converge, so does the estimated
+score difference that drives the training.
+Corollary D.5 (score difference). Under the assumptions
+of Theorem D.4, assume moreover that q(x) ≤B p(x) for
+all x and a constant B ≥1. Then
+(ˆsq −ˆsp) −(sq −sp)
+
+L2(q) = Op
+ N −1/4
+.
+Proof.
+By the triangle inequality and ∥f∥L2(q)
+≤
+√
+B ∥f∥L2(p), the left-hand side is at most ∥ˆsq −sq∥L2(q) +
+√
+B ∥ˆsp −sp∥L2(p), and Theorem D.4 bounds both terms.
+□
+The norm in L2(q) measures the error of the update di-
+rections at the generated samples. The condition q ≤B p
+excludes generated samples in regions where the target den-
+sity is small compared with q, as in the early stage of train-
+ing, where the error of ˆsp at the generated samples is not
+controlled by Theorem D.4.
+Scope of the analysis.
+These results concern the estima-
+tion of the score of a fixed distribution from N i.i.d. sam-
+ples, and their scope is limited as follows.
+First, Theo-
+rems D.3 and D.4 assume that the centers are drawn in-
+dependently of the samples, whereas part of the centers of
+Section 2.3 are drawn among the samples themselves, and
+they bound the error in L2(r) only. Removing the inde-
+pendence assumption requires controlling the dependence
+between the centers and the samples, which we leave to fu-
+ture work. Second, Assumption D.1 may not be realistic for
+the distributions of generated and real images or their fea-
+tures beyond a bounded region, as discussed above, and so
+may the resulting rates, which are asymptotic. Third, the
+rates are for a fixed dimension D, whose dependence en-
+ters only through the constants, and do not cover the high-
+dimensional regime of our experiments, where D is com-
+parable to N. Likewise, the bandwidth τ is fixed in the
+analysis, whereas Section 2.3 computes it from the current
+mini-batches, so that it depends on the samples and changes
+during training. Finally, ν is unknown in practice, so that
+the choices of λ in Theorems D.2 to D.4 cannot be applied,
+and we use the practical choice of λ in Section 2.3 instead.
+D.1. Proof of Theorem D.2
+The proof represents NKSME as a spectral regularization
+estimator (Lemma D.6) and applies the convergence analy-
+sis of [98] (Lemma D.7).
+Empirical operator.
+We use the empirical operator TN
+on HD
+τ and the element ζN ∈HD
+τ of [98, Section 3.1] (de-
+noted therein by ˆLK and ˆζ),
+TNf = 1
+N
+N
+X
+k=1
+kτ(· −zk) f(zk),
+(25)
+ζN = 1
+N
+N
+X
+k=1
+∇kτ(zk −·),
+(26)
+where ∇kτ is the gradient of kτ. Like T, the operator TN is
+self-adjoint and positive semi-definite, with norm at most 1,
+and functions of TN are defined through its eigendecompo-
+sition as for T. For the centers (22), hk = kτ(· −zk), and
+the definitions of H and G in Section 2.2 give
+TNh = h
+  1
+N H
+
+,
+TNζN = h
+  1
+N GT 
+,
+(27)
+where TN acts on the row h = (h1, . . . , hN) component-
+wise.
+Lemma D.6 (NKSME with finitely many samples and
+full basis). Let gα(µ) = µ/(µ2 + α2) with α =
+p
+λ/N.
+Then ˆs = −gα(TN) ζN on the whole space RD.
+Proof. By (27), (T 2
+N + α2)−1 acts on the coefficients in the
+basis h as the matrix ( 1
+N2 H2 + α2I)−1. Since gα(TN) =
+(T 2
+N + α2)−1TN, K =
+1
+N H2 and Nα2 = λ, we obtain
+with (13)
+gα(TN) ζN = h
+  1
+N2 H2 + α2I
+−1 1
+N GT
+= h(K + λI)−1GT = −hΘ∗= −ˆs.
+□
+18
+
+
+Lemma D.6 shows that NKSME is the spectral regular-
+ization estimator ˆsg = −gα(TN) ζN of [98, Eq. (8)] with
+the Gaussian kernel and the filter gα.
+The convergence analysis of spectral regularization score
+estimators is the technical part, and we take it from [98].
+Following [98, Definition 4.1], a family of filters gα :
+[0, ∞) →R, α > 0, is a regularizer with qualification ¯ν
+if
+• |µ gα(µ)|, α |gα(µ)| and |1 −µ gα(µ)| are bounded uni-
+formly in 0 < µ ≤D and 0 < α ≤D, and
+• ¯ν is the largest exponent such that sup0<µ≤D |1 −
+µ gα(µ)| µ¯ν ≤c α¯ν with c independent of α.
+Lemma D.7 ([98, Theorem 4.2]).
+Let gα be a regular-
+izer with qualification ¯ν. Under Assumptions C.1 and D.1
+with ν ∈[0, ¯ν], the estimator ˆsg = −gα(TN) ζN with
+α = N −1/(2ν+2) satisfies
+∥ˆsg −sr∥HD
+τ = Op
+ N −
+ν
+2ν+2 
+,
+∥ˆsg −sr∥L2(r) = Op
+ N −ν+1/2
+2ν+2 
+,
+ν ≤¯ν −1
+2.
+The assumptions of [98] hold here: Assumptions B.1–
+B.3 follow from Assumption C.1, Assumption B.4 holds
+since ∥∇kτ(x−·)∥2 = P
+d
+∂2
+∂xd∂yd kτ(x−y)
+
+y=x = 2D/τ
+for all x, and Assumption B.5 holds with κ2 = D.
+Proof of Theorem D.2.
+We now combine Lemmas D.6
+and D.7. By Lemma D.6, NKSME is the spectral estimator
+with the filter gα(µ) = µ/(µ2 + α2). Since µ2 ≤µ2 + α2,
+2αµ ≤µ2 + α2 and 1 −µ gα(µ) = α2/(µ2 + α2) ∈(0, 1],
+we have µ gα(µ) ≤1, α gα(µ) ≤1
+2 and |1 −µ gα(µ)| ≤1,
+so that gα is a regularizer in the sense of Lemma D.7. Sub-
+stituting µ = tα gives |1−µ gα(µ)| µν = αν tν/(1+t2) ≤
+αν for ν ∈[0, 2], whereas for ν > 2 and µ = D it equals
+α2Dν/(D2 + α2), which is not O(αν) as α →0, so that
+gα has qualification ¯ν = 2. Hence Lemma D.7 applies to
+NKSME with ¯ν = 2 and α =
+p
+λ/N = N −1/(2ν+2),
+which gives the rate in L2(r) and the rate Op(N −ν/(2ν+2))
+in HD
+τ . Finally, for every f ∈HD
+τ and x ∈RD, the repro-
+ducing property and the Cauchy–Schwarz inequality give
+∥f(x)∥2
+2 = P
+d⟨f d, kτ(· −x)⟩2 ≤kτ(0)∥f∥2 = ∥f∥2, so
+the rate in HD
+τ also holds uniformly on RD.
+□
+D.2. Preparations for the Proofs of Theorems D.3
+and D.4
+We recall the setting of Section 2.2: NKSME is computed
+from the samples z1, . . . , zN ∼r with the kernel centers
+c1, . . . , cM, which are arbitrary in Lemma D.8 below and
+drawn at random afterward. Our proofs follow the analy-
+sis of random features for kernel ridge regression [65], see
+also [66] for the Nystr¨om method, adapted to score match-
+ing through Lemma D.10 below.
+Empirical operator with a random basis.
+Like TN
+in (25), we define the empirical operator of the centers on
+HD
+τ by
+CMf = 1
+M
+M
+X
+j=1
+kτ(· −cj) f(cj).
+(28)
+With the basis functions hj = kτ(·−cj), (25), (26) and (28)
+and the definitions of H, K and G in Section 2.2 give
+CMTNh = h
+  1
+M K
+
+,
+CMζN = h
+  1
+M GT 
+,
+(29)
+which is consistent with (27) for the full basis, where CM =
+TN and K = 1
+N H2.
+Lemma D.8 (NKSME with finitely many samples and
+separate centers). Let α =
+p
+λ/M. Then
+ˆs = −C1/2
+M
+ C1/2
+M TNC1/2
+M + α2−1C1/2
+M ζN
+on the whole space RD. If M = N and cj = zj for all j,
+then CM = TN and this reduces to Lemma D.6.
+Proof. We proceed as for Lemma D.6, with CMTN in place
+of T 2
+N. Since (CMTN + α2) C1/2
+M
+= C1/2
+M (C1/2
+M TNC1/2
+M +
+α2) and the spectrum of CMTN lies in [0, ∞), the right-
+hand side of the claim equals −(CMTN + α2)−1CMζN.
+By (29), (CMTN + α2)−1 acts on the coefficients in the
+basis h as the matrix ( 1
+M K +α2I)−1, so that, with Mα2 =
+λ and (13), this equals
+−h
+  1
+M K + α2I
+−1 1
+M GT
+= −h(K + λI)−1GT = hΘ∗= ˆs.
+□
+Population operators.
+For centers drawn from a distribu-
+tion ρ, we define the operator C on HD
+τ by
+Cf = EY ∼ρ
+
+kτ(· −Y ) f(Y )
+
+,
+(30)
+which is the population counterpart of CM in (28), as T is
+that of TN in (25). As N, M →∞, the operators TN and
+CM and the element ζN converge to T, C and the popula-
+tion counterpart of ζN in (26),
+ζ = EX∼r
+
+∇kτ(X −·)
+
+.
+(31)
+Since kτ is smooth, partial derivatives are also reproduced
+in Hτ, so that ⟨f, ∇kτ(x −·)⟩= div f(x) and hence
+EX∼r[div f(X)] = ⟨f, ζ⟩,
+f ∈HD
+τ .
+(32)
+Moreover, since sr r = ∇r, integration by parts, whose
+boundary terms vanish under Assumption C.1, gives the
+19
+
+
+Stein identity EX∼r[div f(X)] = −EX∼r[f(X) · sr(X)],
+so that
+EX∼r
+
+∥f(X)∥2
+2 + 2 div f(X)
+
+= ∥f −sr∥2
+L2(r) −∥sr∥2
+L2(r)
+(33)
+for every bounded vector field f with bounded first deriva-
+tives, i.e., the population score matching objective is the
+squared L2(r) distance to the true score up to a constant.
+Synthesis operators.
+The operator Sρ in (17) synthesizes
+a vector field from a coefficient function. In the same way,
+we define the synthesis operator Sr on the space L2(r)D of
+square-integrable vector fields, with the norm ∥· ∥L2(r), by
+Srg = EX∼r
+
+kτ(· −X) g(X)
+
+,
+g ∈L2(r)D.
+(34)
+By the reproducing property, ⟨Srg, f⟩= EX∼r[g(X) ·
+f(X)] for f ∈HD
+τ , so that the adjoint S∗
+r is the inclusion
+of HD
+τ into L2(r)D, SrS∗
+rf = EX∼r[kτ(· −X) f(X)],
+and EX∼r[∥f(X)∥2
+2] = ∥S∗
+rf∥2
+L2(r). Similarly, viewing
+Sρ as an operator from L2(ρ)D into HD
+τ , its adjoint S∗
+ρ
+restricts f ∈HD
+τ to an element of L2(ρ)D.
+The same
+holds for the synthesis operator SM = SρM of the em-
+pirical distribution ρM =
+1
+M
+P
+j δcj of the centers, i.e.,
+SMa =
+1
+M
+P
+j kτ(· −cj) a(cj). Hence, by the definitions
+of T, (30) and (28),
+T = SrS∗
+r,
+C = SρS∗
+ρ,
+CM = SMS∗
+M,
+(35)
+and EX∼r[∥f(X)∥2
+2] = ⟨f, Tf⟩.
+Estimators with infinitely many samples.
+We compare
+NKSME with two estimators computed from infinitely
+many samples of r, both with α2 = λ/M. The first is
+the population estimator sα
+r of (18), with the distribution
+ρ of the centers. The second, between NKSME and sα
+r ,
+keeps the given centers, i.e., it is the estimator (18) with ρ
+replaced by ρM, which we denote by sα
+M = SMaM with
+the corresponding minimizer aM.
+Lemma D.9 (NKSME with infinitely many samples and
+separate centers). With AM = C1/2
+M TC1/2
+M ,
+sα
+M = −C1/2
+M (AM + α2)−1C1/2
+M ζ.
+(36)
+Proof.
+Since EX∼r[∥f(X)∥2
+2] = ⟨f, Tf⟩and, by (32),
+EX∼r[div f(X)] = ⟨f, ζ⟩, the objective of sα
+M equals
+⟨a, S∗
+MTSMa⟩+ 2⟨a, S∗
+Mζ⟩+ α2∥a∥2, with the norm
+of L2(ρM)D.
+Its minimizer is aM
+= −(S∗
+MTSM +
+α2)−1S∗
+Mζ, so that
+sα
+M = SMaM = −SM(S∗
+MTSM + α2)−1S∗
+Mζ.
+As in the proof of Lemma D.8, (CMT + α2) SM
+=
+SM(S∗
+MTSM +α2) and (CMT +α2) C1/2
+M
+= C1/2
+M (AM +
+α2), where CMT + α2 is invertible since the spectrum of
+CMT lies in [0, ∞). Hence both sα
+M and the right-hand side
+of (36) equal −(CMT + α2)−1CM ζ.
+□
+The same proof with ρ in place of ρM shows that the pop-
+ulation estimator satisfies sα
+r = −C1/2(A + α2)−1C1/2ζ
+with A = C1/2TC1/2, which is analogous to Lemmas D.8
+and D.9 but is not used below.
+Smoothing operators on L2(r)D.
+Let L = S∗
+rCSr and
+LM
+= S∗
+rCMSr, which are the integral operators on
+L2(r)D of the kernels
+EY ∼ρ[kτ(x−Y ) kτ(Y −y)],
+1
+M
+X
+j
+kτ(x−cj) kτ(cj−y),
+respectively, with norms at most 1. These kernels connect
+two points x and y through the kernel centers, so that L and
+LM smooth a vector field by averaging it over the points that
+share kernel centers with x. The following lemma shows
+that sα
+r and sα
+M are such smoothings of the true score. Be-
+low, we identify f ∈HD
+τ with S∗
+rf.
+Lemma D.10 (estimators as smoothed scores).
+Assume
+that sr ∈L2(r)D. Then
+sα
+r = (L + α2)−1L sr,
+sα
+M = (LM + α2)−1LM sr.
+(37)
+Proof. Let R = S∗
+rSρ, so that Ra is Sρa viewed as an
+element of L2(r)D. By (33) with f = Sρa, the objective
+in (18) satisfies
+EX∼r
+
+∥Sρa(X)∥2
+2 + 2 div Sρa(X)
+
++ α2∥a∥2
+L2(ρ)
+= ∥Ra −sr∥2
+L2(r) + α2∥a∥2
+L2(ρ) −∥sr∥2
+L2(r),
+(38)
+so that ar minimizes ∥Ra −sr∥2
+L2(r) + α2∥a∥2
+L2(ρ), i.e.,
+Sρar is the regularized least-squares approximation of sr
+by the vector fields Sρa. Hence ar = (R∗R + α2)−1R∗sr
+and sα
+r = Rar = (RR∗+ α2)−1RR∗sr, where RR∗=
+S∗
+rSρS∗
+ρSr = L by (35). The same argument with (38) for
+ρM in place of ρ gives the representation of sα
+M.
+□
+Error decomposition.
+The error of NKSME splits into
+the sample error, due to the finitely many samples, the
+random-feature error, due to the finitely many random cen-
+ters, and the bias, due to the regularization,
+ˆs −sr = (ˆs −sα
+M) + (sα
+M −sα
+r ) + (sα
+r −sr).
+(39)
+The sample error is bounded with the representations of
+Lemmas D.8 and D.9, and the other two terms with
+Lemma D.10.
+With the choices of λ and M in Theorems D.3 and D.4,
+the three terms of (39) are of the same order. The regu-
+larization parameter α2 = λ/M balances the bias against
+20
+
+
+the sample error, and the lower bound on M is exactly what
+makes the random-feature error no larger than the other two,
+while also ensuring the concentration of the random fea-
+tures. Hence the rates are set by the trade-off between bias
+and sample error, and the random-feature error is controlled
+by taking enough centers. This is the trade-off described af-
+ter the eigenvalue decomposition (15) in Section 2.2, where
+the regularization damps the components poorly determined
+by the samples, and the centers only need to resolve the re-
+maining ones, which is why M ≪N suffices, as in Sec-
+tion 2.3.
+D.3. Proof of Theorem D.3
+Here ρ = r, so that C = T, A = T 2 and L = S∗
+rTSr =
+L2
+τ, where Lτ = S∗
+rSr is the integral operator of kτ on
+L2(r)D, whose trace is EX∼r[tr kτ(0)ID] = D.
+Since
+S∗
+rT ν = Lν
+τS∗
+r and S∗
+r = L1/2
+τ
+U ′ for a partial isometry
+U ′, Assumption D.1 gives
+sr = Lν+1/2
+τ
+U ′fr = Lθg,
+∥g∥≤∥fr∥,
+with θ =
+1
+2(ν + 1
+2) ∈[ 1
+2, 1]. We bound the three terms
+of (39) in L2(r), each with probability at least 1 −δ, where
+c denotes constants that do not depend on N, M, α and δ.
+The bounds on the bias and on the random-feature error use
+only sr = Lθg with θ ∈[ 1
+2, 1], and not ρ = r.
+Bias.
+Since α2µθ/(µ + α2) ≤α2θ for µ ≥0 and θ ≤1,
+(37) gives
+∥sα
+r −sr∥L2(r) = α2(L + α2)−1Lθg
+ ≤α2θ∥g∥. (40)
+Random-feature error.
+Since (L+α2)−1L = I−α2(L+
+α2)−1, and similarly for LM, (37) gives
+sα
+M −sα
+r = α2(LM + α2)−1(LM −L)(L + α2)−1Lθg.
+Here, LM −L =
+1
+M
+P
+j(ϕcj ⊗ϕcj −L) with ϕc = kτ(·−c)
+and ϕc ⊗ϕc acting componentwise on vector fields, is an
+average of i.i.d. centered self-adjoint operators, and ∥(L +
+α2)−1/2ϕc∥2 ≤1/α2. The Bernstein inequality for self-
+adjoint operators [56], applied as in [65], gives
+EM =
+(L + α2)−1/2(LM −L)(L + α2)−1/2
+≤c
+
+β
+Mα2 +
+r
+β
+Mα2
+
+,
+β = log
+c
+α2δ .
+(41)
+If EM
+≤
+1
+2, then LM + α2 ⪰
+1
+2(L + α2), so that
+∥(LM + α2)−1(L + α2)1/2∥≤
+√
+2/α, and since ∥(L +
+α2)−1/2Lθ∥≤1 for θ ≥1
+2,
+∥sα
+M −sα
+r ∥L2(r) ≤
+√
+2 αEM∥g∥.
+(42)
+Sample error.
+Let AMN
+= C1/2
+M TNC1/2
+M
+and P
+=
+(AM +α2)−1/2C1/2
+M . By Lemmas D.8 and D.9, ˆs = C1/2
+M ˆγ
+and sα
+M = C1/2
+M γM with
+ˆγ = −(AMN + α2)−1C1/2
+M ζN,
+γM = −(AM + α2)−1C1/2
+M ζ,
+so that
+ˆγ −γM = −(AMN + α2)−1C1/2
+M ε,
+ε = (ζN −ζ) + (TN −T)sα
+M,
+and ∥ˆs −sα
+M∥L2(r) = ∥A1/2
+M (ˆγ −γM)∥. Let
+EN =
+(AM + α2)−1/2(AMN −AM)(AM + α2)−1/2.
+(43)
+If EN ≤1
+2, then ∥(AM + α2)1/2(AMN + α2)−1(AM +
+α2)1/2∥≤2, and since ∥A1/2
+M (AM + α2)−1/2∥≤1,
+∥ˆs −sα
+M∥L2(r) ≤2∥Pε∥.
+(44)
+Here, ε is the average of the N i.i.d. centered elements uk −
+E[uk] with
+uk = ∇kτ(zk −·) + kτ(· −zk) sr(zk)
++ kτ(· −zk) (sα
+M −sr)(zk),
+and, conditionally on the centers, AMN −AM is an aver-
+age of N i.i.d. centered self-adjoint operators on the range
+of C1/2
+M , whose dimension is at most MD. It remains to
+bound ∥Pε∥and EN, for which we use ρ = r through two
+estimates.
+Effective dimension. The variance of the second term
+of uk is controlled by the effective dimension of L. Since
+µ2/(µ2 + α2) ≤µ/(2α) for the eigenvalues µ of Lτ, it
+satisfies
+N = tr
+ (L + α2)−1L
+
+≤tr(Lτ)
+2α
+= D
+2α.
+If EM ≤1
+2, then (LM + α2)−1 ⪯2(L + α2)−1, so that
+tr((AM +α2)−1AM) = tr((LM +α2)−1LM) ≤2 tr((L+
+α2)−1LM), whose expectation over the centers is 2N ≤
+D/α, and Markov’s inequality gives
+tr
+ (AM + α2)−1AM
+
+≤D
+αδ .
+(45)
+Norm of P. Let E′
+M = ∥(T + α)−1/2(CM −T)(T +
+α)−1/2∥. Since ∥(T + α)−1/2kτ(· −c) v∥2 ≤∥v∥2
+2/α for
+v ∈RD, the Bernstein inequality for self-adjoint opera-
+tors [56] gives
+E′
+M ≤c
+ β′
+Mα +
+r
+β′
+Mα
+
+,
+β′ = log c
+αδ .
+(46)
+21
+
+
+If E′
+M
+≤
+1
+2, then CM
+⪯
+3
+2T + α
+2 , so that AM
+=
+C1/2
+M TC1/2
+M
+⪰2
+3C2
+M −α
+3 CM, and since 2µ2−2αµ+3α2 >
+0 for all µ, we have αCM ⪯3(AM + α2), so that ∥P∥2 =
+∥(AM + α2)−1/2CM(AM + α2)−1/2∥satisfies
+∥P∥2 ≤3
+α.
+(47)
+Bounds.
+By (47), (45), tr(PTP ∗)
+=
+tr((AM +
+α2)−1AM) and supx ∥sr(x)∥2 ≤∥sr∥HD
+τ
+≤∥fr∥, the
+three terms of uk satisfy
+∥P ∇kτ(z −·)∥2 ≤6D
+τα ,
+E∥P kτ(· −z) sr(z)∥2 ≤∥fr∥2 tr(PTP ∗) ≤D∥fr∥2
+αδ
+,
+E∥P kτ(· −z) (sα
+M −sr)(z)∥2
+≤3
+α∥sα
+M −sr∥2
+L2(r) ≤3∥fr∥2
+α
+.
+Thus E∥Puk∥2 ≤V ′/α with V ′ = 18D/τ +3D∥fr∥2/δ+
+9∥fr∥2, and Chebyshev’s inequality and (44) give
+∥ˆs −sα
+M∥L2(r) ≤2∥Pε∥≤2
+r
+V ′
+δNα.
+(48)
+Moreover, the summands of AMN −AM are bounded by
+∥P kτ(·−z)∥2 ≤3/α, so that the matrix Bernstein inequal-
+ity [83] applied to (43) gives
+EN ≤c
+ βN
+Nα +
+r
+βN
+Nα
+
+,
+βN = log 2MD
+δ
+.
+(49)
+Balancing the errors.
+With α
+=
+N −1/(2ν+2), we
+have Nα
+=
+N (2ν+1)/(2ν+2) and Mα
+≥
+Mα2
+≥
+c0N (2ν−1)/(2ν+2) log N ≥c0 log N, while β, β′ and βN
+are O(log N). Hence, for c0 and N large enough, (49), (41)
+and (46) show that EN, EM and E′
+M are at most 1
+2 and
+β ≤Mα2, so that αEM ≤2c
+p
+β/M. With probability at
+least 1 −5δ, (39) and the bounds (48) on the sample error,
+(42) on the random-feature error and (40) on the bias, with
+2θ = ν + 1
+2 and ∥g∥≤∥fr∥, give
+∥ˆs −sr∥L2(r) ≤2
+r
+V ′
+δNα + 2
+√
+2 c∥fr∥
+r
+β
+M
++ αν+1/2∥fr∥.
+Each term is O(N −(ν+1/2)/(2ν+2)) for a fixed δ, which
+proves the claim.
+□
+Derivative noise and its bound.
+Unlike the noise in ker-
+nel ridge regression [65], the element ε in the sample error
+contains ζN −ζ, an average of derivatives ∇kτ(zk −·) of
+the kernel, which has no counterpart in regression. As in
+the analyses of kernel score estimators [79, 98], we control
+it through the bound ∥∇kτ(z −·)∥2 = 2D/τ, here com-
+bined with the norm of P for the random basis, whereas the
+other terms of uk are treated as in regression.
+D.4. Proof of Theorem D.4
+Let r ∈{p, q}. Since ρ = 1
+2(p + q) ≥1
+2r, we have
+⟨f, Cf⟩= EY ∼ρ
+
+∥f(Y )∥2
+2
+
+≥1
+2EX∼r
+
+∥f(X)∥2
+2
+
+= 1
+2⟨f, Tf⟩,
+i.e., C ⪰
+1
+2T, and Douglas’ lemma [19] gives T 1/2 =
+C1/2Z for an operator Z with ∥Z∥≤
+√
+2. Hence, by As-
+sumption D.1 with ν ≥1
+2,
+sr = T 1/2 T ν−1/2fr
+
+= C1/2w,
+∥w∥≤
+√
+2∥fr∥,
+with w = Z T ν−1/2fr. Since (S∗
+rC1/2)(S∗
+rC1/2)∗= L,
+the polar decomposition S∗
+rC1/2 = L1/2U, with a partial
+isometry U, gives sr = Lθg with θ =
+1
+2, g = Uw and
+∥g∥L2(r) ≤∥w∥. We bound the three terms of (39) as in
+Appendix D.3, with the same notation.
+Bias.
+By (40) with θ = 1
+2 and ∥g∥≤∥w∥,
+∥sα
+r −sr∥L2(r) ≤α∥w∥.
+(50)
+Random-feature error.
+By (42), which does not use ρ =
+r, and ∥g∥≤∥w∥,
+∥sα
+M −sα
+r ∥L2(r) ≤
+√
+2 αEM∥w∥,
+(51)
+where EM satisfies (41) with probability at least 1 −δ.
+Sample error.
+We use (44) if EN ≤1
+2, with EN defined
+in (43), and now only ∥P∥≤1/α, so that ∥P kτ(·−z) v∥≤
+∥v∥2/α for v ∈RD, and the matrix Bernstein inequal-
+ity [83] applied to (43) gives
+EN ≤c
+ βN
+Nα2 +
+r
+βN
+Nα2
+
+,
+βN = log 2MD
+δ
+.
+(52)
+For the three terms of uk, we use ∥∇kτ(z −·)∥2 = 2D/τ,
+supx ∥sr(x)∥2 ≤∥sr∥HD
+τ
+≤∥C1/2∥∥w∥≤∥w∥and
+∥sα
+M −sr∥L2(r) = α2∥(LM + α2)−1sr∥≤∥w∥, so that
+E∥Puk∥2 ≤V/α2 with V = 6D/τ + 6∥w∥2, and Cheby-
+shev’s inequality and (44) give
+∥ˆs −sα
+M∥L2(r) ≤2∥Pε∥≤2
+r
+V
+δNα2 .
+(53)
+22
+
+
+Balancing the errors.
+With α2 = λ/M = N −1/2, we
+have Nα2 = N 1/2 and Mα2 ≥c0 log N, while β =
+O(log N) and, since M ≤N, βN = O(log N). Hence, for
+c0 and N large enough, (52) and (41) show that EN ≤1
+2,
+EM ≤1
+2 and β ≤Mα2, so that αEM ≤2c
+p
+β/M. With
+probability at least 1 −3δ, (39) and the bounds (53) on the
+sample error, (51) on the random-feature error and (50) on
+the bias give
+∥ˆs −sr∥L2(r) ≤2
+r
+V
+δNα2 + 2
+√
+2 c∥w∥
+r
+β
+M
++ α∥w∥.
+Each term is O(N −1/4) for a fixed δ, which proves the
+claim.
+□
+Centers from the mixture.
+In contrast to [65], the centers
+of Theorem D.4 are drawn from the mixture ρ = 1
+2(p + q)
+rather than from the distribution r of the samples, and they
+are shared by the two estimators ˆsp and ˆsq.
+We handle
+this through the domination C ⪰1
+2T and Douglas’ lemma,
+which transfer the source condition from T to C for both
+r = p and r = q, and through a sample-error bound that
+only uses ∥P∥≤1/α. The rate of Theorem D.4 does not
+improve for ν > 1
+2, since higher smoothness does not trans-
+fer from T to C in general. Indeed, C ⪰1
+2T does not imply
+the corresponding inequality for higher powers, since C and
+T need not commute and x 7→xs is operator monotone only
+for s ∈[0, 1].
+E. Experimental Details
+E.1. Two-Dimensional Distributions
+Table 5 lists the settings of the experiments in Section 3.1.
+Target
+distributions.
+The
+Swiss
+roll
+is
+the
+curve
+t (cos t, sin t) with t uniform on [ π
+2 , 9π
+2 ], rescaled to
+[−1, 1]2, and the checkerboard consists of the eight alter-
+nate cells of a 4 × 4 grid on [−1, 1]2, both perturbed by
+Gaussian noise with the standard deviations of Table 5.
+Generator.
+The one-step generator fθ is an MLP with
+three hidden layers of width 256 and SiLU activations that
+maps ϵ ∼N(0, I32) to R2, i.e., C = 32 and D = 2.
+Training.
+All methods are applied directly in the data
+space, without feature encoder and without the normaliza-
+tions of Appendix E.2, train the same generator from the
+same initialization with Nq = Np = 500 fresh samples per
+iteration, and differ only in the update direction.
+Update directions.
+For NKSME, the score difference is
+estimated on each mini-batch with M = 128 random cen-
+ters, half of which are generated and half target samples,
+and with τ computed from all pairs of generated and tar-
+get samples as in Algorithm 1, and the update direction is
+the estimated score difference rescaled to −τ
+2 gi, as in Ap-
+pendix E.2. For the baselines, the drifting field is computed
+as in the code of [15], with the kernels of Table 5, one tem-
+perature in the units of the data, and the kernel weights nor-
+malized over both the attracting and repelling samples and
+the generated samples.
+Visualization.
+The figures show 5000 samples of the final
+generator and of the target distribution.
+Table 5. Settings of the experiments on two-dimensional distribu-
+tions.
+Generator
+MLP 32–256–256–256–2,
+SiLU (1.4 × 105 parameters)
+Noise distribution
+N(0, I32)
+Noise of the targets
+0.03 (Swiss roll),
+0.05 (checkerboard)
+Sample sizes Nq = Np
+500
+Training iterations
+104
+Optimizer
+Adam, learning rate 10−3,
+no schedule, no EMA
+Number of centers M (ours)
+128 (64 generated + 64 real)
+Temperature κ (ours)
+0.08
+Relative regularization λ0 (ours) 10−6
+Kernel (Drifting)
+exp(−∥x −y∥/0.05)
+Kernel (KDE plug-in)
+exp(−∥x −y∥2/0.05)
+Plotted samples
+5000
+Random seed
+42
+E.2. Implementation in Feature Space
+Our implementation builds on the official code release of
+the drifting model [15, 16] and on the open-source imple-
+mentations [22, 25]. In feature space, we follow the imple-
+mentation of the drifting model and change only the com-
+putation of the update direction.
+Grouping.
+As in the drifting model [15, 16], each encoder
+provides several feature maps, and the feature map m con-
+sists of Lm spatial locations with Dm channels each. At
+every location of every feature map, the Nq generated and
+Np real feature vectors of a group form a separate problem,
+and the update directions of different problems are com-
+puted independently (Section 2.5).
+When a group spans several GPUs, its M centers are
+shared by all GPUs, each of which contributes an equal
+share of the generated and real centers. Since K and G are
+averages over the samples, each GPU computes the sums
+23
+
+
+over its own samples, which are summed over all GPUs,
+so that every GPU solves exactly the linear systems of the
+group and evaluates the update directions only at its own
+generated samples. Apart from the centers and these sums,
+no features are exchanged between GPUs, and the cost per
+GPU does not grow with the number of GPUs.
+In our experiments, a group consists of the samples of
+one GPU (Ng = 8) or of all GPUs (Ng = 1). For un-
+conditional generation, the samples of a group are drawn at
+random, and for class-conditional generation, a group con-
+tains the samples of one class, which is drawn for each GPU
+with Ng = 8 and shared by all GPUs with Ng = 1 (Ap-
+pendix E.4).
+Kernel centers.
+The indices of the samples that serve as
+centers are drawn at every iteration and are shared by the
+problems of all feature maps with the same number of chan-
+nels. With several temperatures, each temperature uses its
+own bandwidth τ. Its centers are either drawn indepen-
+dently for each temperature, which reduces the variance of
+the update directions, or shared by all temperatures, which
+is cheaper. Since this variance is also averaged over the
+Ng groups of a step, we draw the centers independently for
+each temperature if Ng < 16 and share them otherwise. In
+all our experiments, Ng ≤8, so that each temperature uses
+its own centers.
+Normalization of the features.
+As in the drifting
+model [15, 16], the features of each feature map m are di-
+vided by a scale Sm such that the average distance between
+a generated sample and the samples of its problem is √Dm,
+and we denote the normalized features by ˜xi and ˜yk.
+Estimation of τ.
+For each problem, NKSME is computed
+as in Algorithm 1 from the normalized features ˜xi and ˜yk.
+The only difference concerns the bandwidth τ. In Algo-
+rithm 1, τ is proportional to the average squared distance
+between the generated and the target samples. We replace
+this average by an unbiased estimate from the distances be-
+tween M randomly chosen generated samples and all tar-
+get samples of the problem, and these generated samples
+are also used to estimate Sm. For a group within one GPU,
+they contain the generated centers, so that their distances are
+reused for the kernel matrices. For a group that spans sev-
+eral GPUs, each GPU uses M of its own generated samples
+and its own target samples, and the sums of these distances
+are added up over all GPUs.
+Choice of λ.
+As in Algorithm 1, λr = λ0∥Kr∥F for r ∈
+{p, q}, and Ar = Kr + λrI is the matrix of (16). Let σ1 be
+the largest eigenvalue of Kr. Since the eigenvalues of Ar
+lie in [λr, σ1 + λr] and σ1 ≤∥Kr∥F , its condition number
+satisfies
+cond(Ar) ≤σ1 + λr
+λr
+≤1 + 1
+λ0
+.
+Hence the relative regularization factor λ0 also bounds the
+condition number of the linear systems, independently of
+the scale of the data. In our experiments, the Cholesky fac-
+torization in single precision succeeds for λ0 = 10−6 but
+fails for λ0 = 10−7, where the matrices become numeri-
+cally singular.
+Solving the linear systems.
+The inverses in (16) are never
+formed explicitly. Since Ar is symmetric and positive def-
+inite, it has a unique Cholesky factorization Ar = LrLT
+r ,
+where Lr is lower triangular with positive diagonal entries.
+Computing Lr takes about 1
+3M 3 floating-point operations,
+half the cost of an LU factorization, and avoids forming
+A−1
+r , which is also numerically more stable.
+The update directions only require the products Wr =
+HqΘ∗
+r = −HqA−1
+r GT
+r ∈RNq×D of Algorithm 1, which
+can be evaluated in two orders.
+• Right solve. We obtain Θ∗
+r = −A−1
+r GT
+r from the two tri-
+angular systems LrZr = −GT
+r and LT
+r Θ∗
+r = Zr with
+D right-hand sides, and then form Wr = HqΘ∗
+r, in
+O(M 2D + MNqD).
+• Left solve.
+We solve LrZr = HT
+q and LT
+r Yr = Zr
+with Nq right-hand sides, which gives Yr = A−1
+r HT
+q
+since Ar is symmetric, and then form Wr = −Y T
+r GT
+r ,
+in O(M 2Nq + MNqD).
+Both orders give the same result in exact arithmetic. Since
+triangular solves are slower than matrix multiplications on
+GPUs, we use the order with fewer right-hand sides in the
+triangular solves, i.e., the right solve when D < Nq and the
+left solve otherwise. The factorizations of all problems, i.e.,
+of all feature maps, locations, groups and temperatures, are
+independent and are computed in one batched call.
+Update directions.
+The update direction of the generated
+sample i is
+vi = τ
+2
+ ˆsp(˜xi) −ˆsq(˜xi)
+
+= −τ
+2 gi,
+which amounts to dropping the factor 2/τ of the derivative
+of the Gaussian kernel in G. For the KDE plug-in estimator
+with the Gaussian kernel, the same scaling turns each score
+into a kernel-weighted average of differences between sam-
+ples, as in the drifting field, so that the update directions of
+all methods are expressed in the same units.
+Aggregation of the gradient estimators.
+The remaining
+components also follow the drifting model [15, 16] and are
+shared by all methods. The update directions of each feature
+24
+
+
+map are rescaled to unit root mean square, i.e., ¯vi = vi/βm,
+where β2
+m is the average of ∥vi∥2/Dm over all generated
+samples and problems of the map, and the normalized up-
+date directions of several temperatures are summed.
+Finally, with the feature map ϕℓ
+m at the location ℓand the
+corresponding normalized update direction ¯vm,ℓ
+i
+, the gener-
+ator is updated with the aggregated gradient estimator
+b∇θL = −
+X
+m
+2
+NqLmDm
+Nq
+X
+i=1
+Lm
+X
+ℓ=1
+(¯vm,ℓ
+i
+)T ∂
+∂θ
+ϕℓ
+m(fθ(ϵi))
+Sm
+,
+where ¯vm,ℓ
+i
+is treated as a constant, so that the generator
+moves along the negative estimated score difference, up to
+positive factors, as in Algorithm 1.
+E.3. CIFAR-10
+Table 7 lists the settings of the experiments in Sections 3.2,
+3.3 and 3.4. All methods share all settings except for the
+update direction and its kernel parameters.
+Data and generator.
+We train on the 50,000 training im-
+ages, scaled to [−1, 1], with random horizontal flips, and
+with the samples per problem, centers and temperatures of
+Table 7. The generator is a UNet that follows the archi-
+tecture of DDPM [37, 63], as implemented in [22], and its
+configuration is given in Table 6. It maps noise ϵ ∼N(0, I)
+of size 3 × 32 × 32, i.e., C = D = 3072, to an image
+of the same size in a single forward pass. Each residual
+block consists of two 3 × 3 convolutions with group nor-
+malization and SiLU activations, and the second normaliza-
+tion is modulated by a scale and a shift computed from a
+512-dimensional embedding. The time input of the DDPM
+architecture is fixed to zero, so that this embedding is con-
+stant for unconditional generation, and a learned class em-
+bedding is added to it for class-conditional generation.
+Feature encoders.
+All encoders are frozen, and the gen-
+erated and real images, in [−1, 1], are resized bilinearly
+from 32 × 32 to the input size of each encoder in Table 7.
+• DINOv3 ViT-B/16 [70]. We use the small feature set
+of [25]. The image is mapped to [0, 1], normalized with
+the ImageNet mean and standard deviation, and resized to
+112 × 112, which gives 7 × 7 patch tokens of dimension
+768. The token maps of the transformer blocks 3, 6, 9
+and 12 are average-pooled to 4×4 locations, and for each
+of them we use the 16 per-location vectors, their global
+mean and standard deviation, and their means and stan-
+dard deviations over 2 × 2 and 4 × 4 patches, which gives
+seven feature maps with 28 locations per block. Together
+Table 6. Configuration of the generator.
+Input
+white noise, 3 × 32 × 32
+Output
+RGB image, 3 × 32 × 32
+Base channels
+128
+Channel multipliers
+(1, 2, 2, 2)
+Resolutions
+32, 16, 8, 4
+Residual blocks per resolution
+2 (down), 3 (up)
+Self-attention
+at 16 × 16 and in the
+middle block, 4 heads
+Normalization
+GroupNorm, 32 groups
+Embedding dimension
+512
+Time input
+fixed to 0
+Class embedding
+learned, 512-dimensional
+(class-conditional only)
+Dropout
+0
+Parameters
+about 38M
+with the per-channel mean of the squared normalized in-
+put as one 3-dimensional location, this gives 29 feature
+maps with 113 locations in total. As in [25], the gradient
+estimator of each feature map sums over its locations, i.e.,
+without the factor 1/Lm.
+• MAE-640. This is the ResNet encoder of [15, 16, 33]
+with a base width of 640 channels and (3, 4, 6, 3) residual
+blocks in its four stages, pre-trained on ImageNet in pixel
+space. It takes the image in [−1, 1], resized to 256 × 256
+and split into 8 × 8 pixel patches, i.e., a 32 × 32 grid of
+192 channels. We use its feature set of [15], i.e., for the
+outputs of the stem, of the four stages and of every second
+residual block, with 640, 1280, 2560 and 5120 channels
+at resolutions 32 × 32 to 4 × 4, the per-location features,
+their global mean and standard deviation and their means
+and standard deviations over 2 × 2 and 4 × 4 patches,
+together with the root mean square of the input patches,
+which gives 85 feature maps with up to 5120 channels.
+Baselines.
+Both baselines are computed in the same
+pipeline, with the same problems, normalization of the fea-
+tures, normalization of the update direction and gradient es-
+timator.
+• Drifting model [16]. It uses the kernel exp
+ −∥˜x −
+˜y∥/(κ√Dm)
+
+on the normalized features with the three
+temperatures κ ∈{0.02, 0.05, 0.2} of [15, 16]. Since the
+normalized features have an average distance of √Dm,
+this is the kernel exp(−r/κ) of [15] in the distance r rel-
+ative to the average distance.
+• KDE plug-in. It uses the Gaussian kernel exp
+ −∥˜x −
+˜y∥2/(κDm)
+
+with the same three temperatures.
+In both cases, as in [15], the kernel weights are normalized
+both over the real and generated samples that attract and re-
+pel a generated sample and over the generated samples at
+which the field is evaluated, a generated sample does not
+25
+
+
+repel itself, and the update directions of the three tempera-
+tures are normalized and summed as described above.
+Optimization.
+As listed in Table 7, we use AdamW with
+(β1, β2) = (0.9, 0.999), no weight decay, a constant learn-
+ing rate without warm-up, namely 10−4 for the compar-
+isons of unconditional and class-conditional generation in
+Tables 1 and 2 and 2 × 10−4 for the ablation studies in Ta-
+ble 3, and gradient clipping at norm 2, and train all mod-
+els for 20,000 steps. The reported samples are generated
+with an exponential moving average (EMA) of the genera-
+tor weights. The generator and the encoders are evaluated in
+bfloat16 mixed precision, whereas the update directions are
+computed in single precision, with TensorFloat-32 matrix
+products.
+Evaluation.
+As listed in Table 7, FID [35] and IS [68]
+are computed with 50,000 samples of the EMA generator at
+the end of training, without checkpoint selection, and FID
+against the statistics of the 50,000 training images, with
+5,000 samples per class for class-conditional generation.
+We use the TensorFlow-compatible Inception network of
+the torch-fidelity library [57], and convert the gen-
+erated images to 8 bits by truncation, as in the evaluation
+code of [15].
+E.4. Class-Conditional Training and Guidance
+For class-conditional generation,
+each group of Ap-
+pendix E.2 contains the samples of one class, which realizes
+the class-conditional training of Section 2.5. For a group
+of class c, we draw Nq generated samples xc
+i = fθ(ϵi, c),
+i = 1, . . . , Nq, and Np target samples yc
+k ∼p(· | c),
+k = 1, . . . , Np. We apply NKSME as in Section 2.3, with
+centers drawn among the samples of the group and with its
+own bandwidth and regularization parameters, which gives
+the estimators ˆsq(· | c) and ˆsp(· | c). The generator is then
+updated with gc
+i = ˆsq(xc
+i | c) −ˆsp(xc
+i | c), averaged over
+all groups and all samples. Since the classes of the groups
+are drawn uniformly at random, or, for the global problem,
+used equally often in a random order, this is a stochastic
+estimate of the gradient of the expected KL divergence of
+Section 2.5 with πc uniform, as for CIFAR-10. Since the
+groups are processed independently, the cost is proportional
+to the number of groups, and the linear systems of different
+groups can be solved in one batched call.
+Global problem.
+With Ng = 1, the class-conditional
+problem of a step consists of Nq = Np = 4096 generated
+and real samples of one class c. Compared with drawing
+the class of each step and the real images of that class inde-
+pendently at random, we make two choices that reduce the
+noise of the stochastic gradient.
+Table 7. Settings of the experiments on CIFAR-10.
+Generator
+UNet [22] (38M parameters)
+Noise distribution
+N(0, I3072)
+Feature encoders
+DINOv3 ViT-B/16,
+MAE-640 (pixel)
+Encoder input resolution
+112 × 112 (DINOv3),
+256 × 256 (MAE), bilinear
+Data augmentation
+horizontal flip
+Samples per problem
+Nq = Np = 512 (Ng = 8)
+or 4096 (Ng = 1)
+Number of centers M
+128 (Nq = 512) or
+256 (Nq = 4096; 128
+in the ablations),
+half generated, half real
+Temperatures κ
+{2, 6, 16} (Nq = 512),
+{0.4, 0.8, 2} (unconditional,
+Nq = 4096), {0.8, 2, 6}
+(class-conditional, Nq = 4096)
+Relative regularization λ0
+10−6
+Training steps
+20,000 (all runs)
+Optimizer
+AdamW, no weight decay
+Learning rate
+10−4 (Tables 1
+and 2), 2 × 10−4
+(ablations), constant
+Gradient clipping
+2
+EMA decay
+0.999
+FID samples and reference
+50,000, training set
+GPUs per node
+8× NVIDIA H200 SXM5
+(141 GB)
+CPUs per node
+2× AMD EPYC 9655
+(96 cores, 2.6 GHz)
+• Rotation of the classes. The class of each step is taken
+from a random permutation of the ten classes, which is re-
+newed after every ten steps and continued across epochs,
+so that every class is used exactly once in every ten con-
+secutive steps. This removes the fluctuation of the class
+frequencies in the average of the gradients over the steps.
+• Sampling without replacement. The 4096 real images of
+a step are drawn without replacement among the 5000
+training images of class c, so that no real image enters
+the target estimator ˆsp(· | c) twice.
+The problem is distributed over the eight GPUs as in Ap-
+pendix E.2, which does not change the estimators. Each
+GPU generates 512 samples with the label c, takes a dis-
+joint slice of 512 of the real images, and contributes M/16
+of its generated and M/16 of its real samples to the shared
+centers of each temperature, drawn with a common seed.
+Classifier-free guidance.
+Classifier-free guidance [36]
+improves the fidelity of conditional samples, and typically
+the IS, by extrapolating from the unconditional distribution
+toward the conditional one. As in the drifting model [16],
+it can be incorporated into training by comparing the gen-
+26
+
+
+erated samples of a class with a mixture of themselves and
+of unconditional data. For a group of class c, we draw U
+target samples u1, . . . , uU ∼p regardless of their labels,
+where p denotes the unconditional target distribution, and
+give them the weight w ≥0. They enter only Kq and Gq,
+which become
+Kq =
+1
+Nq + wU
+ HT
+q Hq + wHT
+u Hu
+
+,
+(Gq)dj =
+1
+Nq + wU
+ Nq
+X
+i=1
+∂hj
+∂xd (xc
+i) + w
+U
+X
+l=1
+∂hj
+∂xd (ul)
+
+,
+where (Hu)lj = hj(ul), and λq = λ0∥Kq∥F . Then Θ∗
+q
+of (16) is the NKSME of the mixture
+˜qc = (1 −γ) q(· | c) + γ p,
+γ =
+wU
+Nq + wU ,
+which is still evaluated only at the generated samples, i.e.,
+ˆsq(xc
+i | c) is replaced by h(xc
+i) Θ∗
+q in gc
+i . The estimator
+ˆsp(· | c), the centers, which never include ul, and the band-
+width τ are unchanged, whereas the samples ul enter the
+estimate of the scale Sm with the weight w. The population
+update direction vanishes when ˜qc = p(· | c), i.e., when
+q(· | c) = ω p(· | c) + (1 −ω) p,
+ω =
+1
+1 −γ = 1 + wU
+Nq
+,
+which is the guided target distribution of [16] with the
+guidance scale ω ≥1. Hence ω is obtained with w =
+(ω −1)Nq/U, and w = 0 recovers the class-conditional
+training above. Guidance can also be applied to our class-
+conditional experiments on CIFAR-10, but is not used in
+this paper, and we will study it on larger datasets in future
+work.
+F. Additional Results on CIFAR-10
+F.1. Comparison with Other Generators
+For reference, Table 8 lists a typical result of one of the
+most influential works of each family of generative models
+reviewed in Appendix A, namely
+• diffusion models: DDPM [37],
+• flow matching: Flow Matching [52],
+• improved diffusion training and sampling: EDM [42],
+• consistency distillation: CD [78],
+• distribution matching distillation: DMD [90],
+• GANs: StyleGAN2-ADA [41],
+• consistency training: CT [78],
+• moment matching: IMM [96],
+• mean flows: MeanFlow [27],
+• drifting models: the drifting model [16] and the KDE
+plug-in estimator,
+• nonparametric
+kernel
+score
+matching
+(ours):
+the
+NKSME-based model.
+Table 8. Typical FID values of generators on CIFAR-10, for refer-
+ence (see Appendix F.1 for details).
+Method
+NFE Features Params
+Unc.
+Cond.
+Multi-step diffusion and flow models
+DDPM [37]
+1000
+✗
+36M
+3.17
+–
+Flow Matching [52]
+142
+✗
+171M
+6.35
+–
+EDM [42]
+35
+✗
+56M
+1.97
+1.79
+One-step, distilled from a pre-trained diffusion model
+CD [78]
+1
+✓
+56M
+3.55
+–
+DMD [90]
+1
+✓
+56M
+3.77
+2.66
+One-step, trained from scratch
+StyleGAN2-ADA [41]
+1
+✗
+20M
+2.92
+2.42
+CT [78]
+1
+✓
+56M
+8.70
+–
+IMM [96]
+1
+✗
+56M
+3.20
+–
+MeanFlow [27]
+1
+✗
+55M
+2.92
+–
+Drifting [16]†
+1
+✓
+38M
+3.55 / 4.83 3.27 / 2.45
+KDE plug-in†
+1
+✓
+38M
+3.75 / 4.67 3.18 / 2.48
+NKSME (ours)†
+1
+✓
+38M
+3.55 / 3.41 2.31 / 2.29
+In the table, “Features” indicates whether pre-trained fea-
+ture networks, e.g., LPIPS [94] or a feature encoder, are
+used during training, and “Params” is the number of param-
+eters of the generator, with “–” if it is unknown. FID val-
+ues are given for unconditional (Unc.) and class-conditional
+(Cond.) generation, with “–” if the paper reports none. The
+values of other methods are taken from the corresponding
+papers. The methods marked by †, i.e., the drifting model,
+the KDE plug-in estimator and the NKSME-based model,
+are those of Tables 1 and 2, which we trained in the same
+pipeline with the same generator; for these, we give the best
+FID for the DINOv3 ViT-B/16 and the MAE-640 encoder,
+separated by a slash. The selection rules and the training
+conditions differ across papers, e.g., in the use of a pre-
+trained diffusion model or of pre-trained feature networks
+such as LPIPS, so the table is not a controlled comparison,
+which is given in Tables 1 and 2.
+Our goal is not a state-of-the-art FID. Because of limited
+computational resources, we train a generator of moderate
+size, with about 38M parameters, for 20,000 steps only and
+without extensive tuning of the hyperparameters, such as
+the learning rate, the temperatures, the number of centers,
+the number Ng of groups, the numbers Nq and Np of gen-
+erated and real samples per group, and the training sched-
+ule. Our goal is to show the potential of the NKSME-based
+model in the controlled comparison with the baselines.
+F.2. Generated Samples
+Figure 2 compares randomly drawn real images of CIFAR-
+10 with uncurated samples of the NKSME-based model
+trained with the MAE-640 encoder for unconditional gener-
+ation, which reaches an FID of 3.41 (Table 1). Figure 3 does
+the same for class-conditional generation, with one row per
+class, and each row places 16 randomly drawn real images
+of the class next to 16 uncurated samples with the same la-
+bel of the model trained with the MAE-640 encoder, which
+27
+
+
+(a) Real images
+(b) NKSME, MAE-640
+Figure 2. Unconditional generation on CIFAR-10. (a) Real images. (b) NKSME, MAE-640.
+reaches an FID of 2.29 (Table 2). All samples are gener-
+ated with a single network evaluation, and none of them is
+selected.
+28
+
+
+Real
+NKSME, MAE-640
+airplane
+automobile
+bird
+cat
+deer
+dog
+frog
+horse
+ship
+truck
+Figure 3. Class-conditional generation on CIFAR-10, one row per class. Left: real images. Right: NKSME, MAE-640.
+29

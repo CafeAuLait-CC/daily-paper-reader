@@ -48,17 +48,17 @@
 <section class="dpr-home-dashboard-card dpr-home-report-card">
   <div class="dpr-home-dashboard-header">
     <div>
-      <span class="dpr-home-dashboard-kicker">2026-12-15</span>
+      <span class="dpr-home-dashboard-kicker">2026-12-16</span>
       <h3 class="dpr-home-dashboard-title">今日汇总</h3>
     </div>
-    <strong class="dpr-home-dashboard-count">共 4 篇</strong>
+    <strong class="dpr-home-dashboard-count">共 2 篇</strong>
   </div>
   <dl class="dpr-home-dashboard-stats">
     <div class="dpr-home-dashboard-stat"><dt>累计更新</dt><dd>1 次</dd></div>
     <div class="dpr-home-dashboard-stat"><dt>精读</dt><dd>1</dd></div>
-    <div class="dpr-home-dashboard-stat"><dt>速读</dt><dd>3</dd></div>
+    <div class="dpr-home-dashboard-stat"><dt>速读</dt><dd>1</dd></div>
   </dl>
-  <p class="dpr-home-dashboard-body">最近更新：2026-12-15 14:57:14 UTC<br>状态：成功</p>
+  <p class="dpr-home-dashboard-body">最近更新：2026-12-16 09:32:48 UTC<br>状态：成功</p>
 </section>
 <section class="dpr-home-dashboard-card dpr-home-brief-card">
   <div class="dpr-home-dashboard-header">
@@ -69,9 +69,7 @@
     <strong class="dpr-home-dashboard-count">AI</strong>
   </div>
   <div class="dpr-home-dashboard-body">
-<p>今日更新4篇论文（精读1篇、速读3篇），聚焦人形机器人动作跟踪与生成这一主线。</p>
-<p>最值得看的是精读的《DynaFlow+》（8.0分），它以动力学嵌入的流匹配把动作跟踪与生成统一到一个框架；速读中《STREAM-Nav》（7.0）的拥挤人群导航和《Direct Text-Driven Humanoid Control》（7.0）的文本直驱控制也值得关注。</p>
-<p>普通读者可先读《DynaFlow+》的摘要与框架图，弄清“动力学约束+流匹配”如何减少跟踪与生成割裂，再对照速读两篇看导航与文本控制的具体做法。</p>
+<p>今日精读 1 篇、速读 1 篇，重点解析场景感知人体动作生成的前沿优化思路。精读《Beyond Plausible Motion: Interaction-Feedback Optimization for Scene-Aware Human Motion Generation》获得 8.0 分，核心结论是通过交互反馈让生成动作更贴合场景，而不是只求“看起来合理”，最值得关注。建议普通读者从“场景+交互反馈”的角度理解动作生成，并留意动作自然度与场景一致性如何兼顾。</p>
   </div>
 </section>
 <section class="dpr-home-dashboard-card dpr-home-deep-card">
@@ -83,7 +81,7 @@
     <strong class="dpr-home-dashboard-count">1 篇</strong>
   </div>
   <div class="dpr-home-dashboard-body">
-<ul class="dpr-home-dashboard-paper-list"><li><span class="dpr-home-dashboard-paper-title" title="DynaFlow+: Unifying Humanoid Motion Tracking and Generation via Dynamics-Embedded Flow Matching">DynaFlow+: Unifying Humanoid Motion Tracking and Generation via Dynamics-Embedded Flow Matching</span></li></ul>
+<ul class="dpr-home-dashboard-paper-list"><li><span class="dpr-home-dashboard-paper-title" title="Beyond Plausible Motion: Interaction-Feedback Optimization for Scene-Aware Human Motion Generation">Beyond Plausible Motion: Interaction-Feedback Optimization for Scene-Aware Human Motion Generation</span></li></ul>
   </div>
   <div class="dpr-home-dashboard-tags"><span class="dpr-home-dashboard-tag">dmg <strong>1</strong></span></div>
 </section>
@@ -93,12 +91,12 @@
       <span class="dpr-home-dashboard-kicker">今日累计</span>
       <h3 class="dpr-home-dashboard-title">速读推荐</h3>
     </div>
-    <strong class="dpr-home-dashboard-count">3 篇</strong>
+    <strong class="dpr-home-dashboard-count">1 篇</strong>
   </div>
   <div class="dpr-home-dashboard-body">
-<ul class="dpr-home-dashboard-paper-list"><li><span class="dpr-home-dashboard-paper-title" title="STREAM-Nav: Two-Stage Route-Guided Generation of Whole-Body Motion for Humanoid Navigation in Dynamic Crowds">STREAM-Nav: Two-Stage Route-Guided Generation of Whole-Body Motion for Humanoid Navigation in Dynamic Crowds</span></li><li><span class="dpr-home-dashboard-paper-title" title="Direct Text-Driven Humanoid Control as Motion Diffusion">Direct Text-Driven Humanoid Control as Motion Diffusion</span></li><li><span class="dpr-home-dashboard-paper-title" title="Prior Learning for Variational Human Pose Generation">Prior Learning for Variational Human Pose Generation</span></li></ul>
+<ul class="dpr-home-dashboard-paper-list"><li><span class="dpr-home-dashboard-paper-title" title="Generative Modeling via Nonparametric Kernel Score Matching">Generative Modeling via Nonparametric Kernel Score Matching</span></li></ul>
   </div>
-  <div class="dpr-home-dashboard-tags"><span class="dpr-home-dashboard-tag">dmg <strong>3</strong></span></div>
+  <div class="dpr-home-dashboard-tags"><span class="dpr-home-dashboard-tag">dmg <strong>1</strong></span></div>
 </section>
 </div>
 
