@@ -48,17 +48,17 @@
 <section class="dpr-home-dashboard-card dpr-home-report-card">
   <div class="dpr-home-dashboard-header">
     <div>
-      <span class="dpr-home-dashboard-kicker">2026-12-17</span>
+      <span class="dpr-home-dashboard-kicker">2026-12-18</span>
       <h3 class="dpr-home-dashboard-title">今日汇总</h3>
     </div>
-    <strong class="dpr-home-dashboard-count">共 6 篇</strong>
+    <strong class="dpr-home-dashboard-count">共 2 篇</strong>
   </div>
   <dl class="dpr-home-dashboard-stats">
-    <div class="dpr-home-dashboard-stat"><dt>累计更新</dt><dd>2 次</dd></div>
-    <div class="dpr-home-dashboard-stat"><dt>精读</dt><dd>2</dd></div>
-    <div class="dpr-home-dashboard-stat"><dt>速读</dt><dd>4</dd></div>
+    <div class="dpr-home-dashboard-stat"><dt>累计更新</dt><dd>1 次</dd></div>
+    <div class="dpr-home-dashboard-stat"><dt>精读</dt><dd>1</dd></div>
+    <div class="dpr-home-dashboard-stat"><dt>速读</dt><dd>1</dd></div>
   </dl>
-  <p class="dpr-home-dashboard-body">最近更新：2026-12-17 23:07:40 UTC<br>状态：成功</p>
+  <p class="dpr-home-dashboard-body">最近更新：2026-12-18 23:14:40 UTC<br>状态：成功</p>
 </section>
 <section class="dpr-home-dashboard-card dpr-home-brief-card">
   <div class="dpr-home-dashboard-header">
@@ -69,7 +69,9 @@
     <strong class="dpr-home-dashboard-count">AI</strong>
   </div>
   <div class="dpr-home-dashboard-body">
-<p>今日精读 2 篇、速读 4 篇，聚焦人形机器人随语音生成动作，以及文本生成动作中的渲染域强化学习。最值得看的是两篇 8.0 分精读：SpeechForcing 实现流式随语音动作生成，渲染域强化学习把动作空间转向感知空间；其余速读涉及第一人称全身动作生成和流匹配网络参数化。普通读者可先看这两篇精读，再关注具身智能与动作生成的实际应用。</p>
+<p>今日精读《CrowdDirector》：通过稀疏社交协调可控生成多人运动（8.0/10），并速读《Perturbing the Path》：以 Hard-Clock Flow Matching 作有限数据正则化（6.0/10）。</p>
+<p>最值得看的方向是多人动作生成的“可控性”，即以稀疏社交协调替代密集接触建模；同时要留意有限数据下训练稳定性的正则化思路。</p>
+<p>建议普通读者先读 8 分的精读篇，再结合实际数据规模判断是否需要 6 分的正则化技巧。</p>
   </div>
 </section>
 <section class="dpr-home-dashboard-card dpr-home-deep-card">
@@ -78,12 +80,12 @@
       <span class="dpr-home-dashboard-kicker">今日累计</span>
       <h3 class="dpr-home-dashboard-title">精读推荐</h3>
     </div>
-    <strong class="dpr-home-dashboard-count">2 篇</strong>
+    <strong class="dpr-home-dashboard-count">1 篇</strong>
   </div>
   <div class="dpr-home-dashboard-body">
-<ul class="dpr-home-dashboard-paper-list"><li><span class="dpr-home-dashboard-paper-title" title="SpeechForcing: Streaming Co-Speech Motion Generation for Humanoid Robots">SpeechForcing: Streaming Co-Speech Motion Generation for Humanoid Robots</span></li><li><span class="dpr-home-dashboard-paper-title" title="From Motion Space to Perception Space: Rendering-Domain Reinforcement Learning for Text-to-Motion Generation">From Motion Space to Perception Space: Rendering-Domain Reinforcement Learning for Text-to-Motion Generation</span></li></ul>
+<ul class="dpr-home-dashboard-paper-list"><li><span class="dpr-home-dashboard-paper-title" title="CrowdDirector: Controllable Multi-Human Motion Generation via Sparse Social Coordination">CrowdDirector: Controllable Multi-Human Motion Generation via Sparse Social Coordination</span></li></ul>
   </div>
-  <div class="dpr-home-dashboard-tags"><span class="dpr-home-dashboard-tag">dmg <strong>2</strong></span></div>
+  <div class="dpr-home-dashboard-tags"><span class="dpr-home-dashboard-tag">dmg <strong>1</strong></span></div>
 </section>
 <section class="dpr-home-dashboard-card dpr-home-skim-card">
   <div class="dpr-home-dashboard-header">
@@ -91,12 +93,12 @@
       <span class="dpr-home-dashboard-kicker">今日累计</span>
       <h3 class="dpr-home-dashboard-title">速读推荐</h3>
     </div>
-    <strong class="dpr-home-dashboard-count">4 篇</strong>
+    <strong class="dpr-home-dashboard-count">1 篇</strong>
   </div>
   <div class="dpr-home-dashboard-body">
-<ul class="dpr-home-dashboard-paper-list"><li><span class="dpr-home-dashboard-paper-title" title="Comet: Growing Full-Body Motion from Egocentric Observations">Comet: Growing Full-Body Motion from Egocentric Observations</span></li><li><span class="dpr-home-dashboard-paper-title" title="Algebraic Velocity Fields: Structured Neural Parameterizations for Flow Matching">Algebraic Velocity Fields: Structured Neural Parameterizations for Flow Matching</span></li><li><span class="dpr-home-dashboard-paper-title" title="Where to Learn the Flow: Adaptive Collocation for Flow Matching">Where to Learn the Flow: Adaptive Collocation for Flow Matching</span></li></ul>
+<ul class="dpr-home-dashboard-paper-list"><li><span class="dpr-home-dashboard-paper-title" title="Perturbing the Path: Hard-Clock Flow Matching as a Limited-Data Regularizer">Perturbing the Path: Hard-Clock Flow Matching as a Limited-Data Regularizer</span></li></ul>
   </div>
-  <div class="dpr-home-dashboard-tags"><span class="dpr-home-dashboard-tag">dmg <strong>4</strong></span></div>
+  <div class="dpr-home-dashboard-tags"><span class="dpr-home-dashboard-tag">dmg <strong>1</strong></span></div>
 </section>
 </div>
 
