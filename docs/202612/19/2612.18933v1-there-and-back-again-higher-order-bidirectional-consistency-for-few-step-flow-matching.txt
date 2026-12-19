@@ -1,0 +1,2103 @@
+There and Back Again: Higher-Order Bidirectional
+Consistency for Few-Step Flow Matching
+Krishna Srikar Durbha1,∗, Shashank Gupta1,∗, Alan C. Bovik2
+1The University of Texas at Austin, 2University of Colorado Boulder
+∗Equal contribution
+Principled few-step generation frameworks such as MeanFlow learn the average velocity over a time interval,
+and Bidirectional Flow Matching (BiFM) extends them to inversion by tying the forward and backward
+average velocities over the same interval. However, we observe that BiFM, like MeanFlow, is trained only
+at states constructed from ground-truth data (i.e., teacher forcing), whereas inversion queries the model at
+states reached by its own steps. We derive zeroth- and higher-order constraints to train the model at these
+reconstructed states, along with their first-order forms. Through 2D toy experiments, we show that self-forcing
+degrades generation, whereas anchoring the reconstructed state to ground-truth data improves reconstruction
+while preserving generation. Hence, we propose JBiFM, which extends BiFM with a single teacher-forced
+higher-order term that aligns the instantaneous velocity at the reconstructed state with that at the true state.
+On ImageNet 256×256, JBiFM improves reconstruction at every model scale and generation at larger scales,
+achieving a 0.169 (16.9-point) higher SSIM than BiFM at 4 steps on SiT-XL/2. When distilling SD3-Medium,
+JBiFM reduces FID by 7.52 and 4.48 at 1 and 2 steps, respectively, compared to the next-best student, while
+best preserving the background in real-image editing.
+Date: December 14, 2026
+Correspondence: krishna.durbha@utexas.edu, shashank@utexas.edu
+Code and Models: Link
+1
+Introduction
+Flow Matching [50, 44, 25] and diffusion models [12, 48] generate high-fidelity images by integrating a learned
+velocity field from noise to data over many small steps. To bypass this slow iterative sampling without relying
+purely on teacher distillation [39, 3], recent frameworks learn to traverse large time intervals directly either by
+mapping trajectory points to their origin via consistency models [37, 49, 5] or by learning flow maps between
+arbitrary times [29, 28, 16, 20]. In particular, MeanFlow [53] parameterizes the average velocity over any time
+interval, enabling strong one- and few-step generation from scratch.
+However, fast generation is only half the battle for downstream tasks like image editing. Unlike paired-data
+editors [38], training-free editing relies on inversion: mapping a real image back to its corresponding noise
+latent by running the model’s own sampler in reverse [14] before regenerating under a new condition while
+preserving the structure of the source [2, 27]. Because standard generative models are trained strictly forward
+(noise to data), inversion is treated as an afterthought. Compensating for inversion drift typically requires
+per-step optimization [35], exactly invertible or higher-order samplers [4, 15], per-step trajectory corrections
+[45, 21], auxiliary inversion networks [40, 30], or specialized few-step inversion heuristics [7, 11].
+Recently, Bidirectional Flow Matching (BiFM) [51] exploited a key symmetry of MeanFlow: because the
+true average velocity over an interval is independent of traversal direction, the same vector moves a noisy
+state forward to a clean state and a clean state backward to noise. By querying the network from the clean
+endpoint with a negative time interval and tying this backward average velocity to the forward one, BiFM
+trains a single network capable of both few-step generation and inversion.
+Landing in the right place is not enough. BiFM, like MeanFlow, is trained with teacher forcing, i.e., the model
+is only queried at interpolated states built from ground-truth data. During inversion and reconstruction,
+however, each step queries the model at the state reached by its own previous step, which the model never
+sees during training. This mismatch between training and sampling is known as exposure bias [23], and in the
+few-step regime each step is large, so even a small miss moves the next query far from the training states.
+1
+arXiv:2612.18933v1  [cs.CV]  11 Dec 2026
+
+
+Figure 1 Samples from few-step editing of PIE-Bench images with SD3 students trained by MeanFlow, BiFM, and
+JBiFM with guidance value of 4 and 8 inference steps, next to SD3-Medium with guidance value of 4 and at 28 steps.
+Because BiFM compares forward and backward average velocities only at the given endpoints, it regulates
+where a backward step lands, but not how the field locally behaves once it arrives.
+Higher-OrderConstraints. To ensure the model both lands in the right place and maintains local flow agreement,
+we introduce a higher-order constraint that enforces instantaneous velocity consistency at the reconstructed
+state. However, designing this constraint raises a key question: how should the reconstructed state be
+anchored? Pure self-forcing, i.e., training exclusively on states reached by the model’s own rollouts, mitigates
+exposure bias [23, 36] but unanchors the trajectory from the data manifold. As our toy experiments confirm,
+such purely self-consistent variants degrade generation quality. Our method, JBiFM, strikes a balance between
+these two extremes. Specifically, we take a backward step starting from a less noisy state, evaluate the
+predicted velocity field at the resulting state, and supervise it against the model’s instantaneous velocity
+prediction at the corresponding true state. Our contributions are summarized as follows:
+• We observe that bidirectional average-velocity models are trained with teacher forcing while inversion
+queries them at states reached by their own steps. We introduce higher-order consistency constraints
+that train the model at these reconstructed states, ranging from teacher forcing to self forcing, together
+with their first-order forms.
+• Through systematic analysis on toy targets, we show that self-forced variants degrade generation, whereas
+anchoring the reconstructed state against ground-truth data improves reconstruction and preserves
+generation.
+• We propose JBiFM (Joint BiFM), which adds a single teacher-forced higher-order term to BiFM and
+reduces to BiFM without it. On class-conditional ImageNet 256×256 from SiT-B/2 to SiT-XL/2, JBiFM
+improves reconstruction over BiFM at every size and generation at SiT-L/2 and SiT-XL/2.
+• We distill SD3-Medium into few-step students, where JBiFM lowers FID at 1 and 2 steps by 7.52 and
+4.48 over the next-best student and achieves the best LPIPS and PSNR at every step count when editing
+via RF-Inversion.
+2
+Preliminaries
+Path and instantaneous velocity.
+We use the linear interpolation path [50, 26]. For x ∼pdata, ϵ ∼N(0, I),
+and t ∈[0, 1],
+zt = αtx + σtϵ,
+αt = 1 −t, σt = t,
+(1)
+2
+
+
+Figure 2 Generation and inversion on unconditional and class-conditional toy targets. Grey points show the data,
+generation is shown in blue, and reconstruction after inversion in orange. Black points mark reconstructions that land
+farther from their starting points than a tenth of the data’s extent. We show 2,000 points.
+so t = 0 is data and t = 1 is noise. The instantaneous velocity along this path is constant in t:
+v⋆= ˙αtx + ˙σtϵ = ϵ −x.
+(2)
+We reserve t and r for two sampled times with t ≥r and write zt, zr for the corresponding interpolated states,
+both built from the same realization of (x, ϵ):
+zt = αtx + σtϵ,
+zr = αrx + σrϵ.
+(3)
+We call h = t −r ≥0 the interval. On the linear path, zt −zr = h v⋆, i.e., the two analytically-defined
+endpoints are exactly h apart along the constant velocity v⋆.
+Average velocity and the MeanFlow identity.
+MeanFlow [53] parameterizes the average velocity over an
+interval rather than the instantaneous one. The network uθ(zt, t, h) takes a current time t and a signed
+interval h and predicts
+u(zt, t, h) ≜1
+h
+∫︂t
+r
+v(zτ, τ) dτ,
+h = t −r,
+(4)
+where v(zτ, τ) is the marginal instantaneous field. This makes a finite step along the marginal flow exact by
+construction, zr = zt −h u(zt, t, h). Two interpolants built from the same (x, ϵ) generally do not lie on one
+such trajectory, and we refer to this gap as the drift. Differentiating (4) in t gives the MeanFlow identity
+u(zt, t, h) = v(zt, t) −h d
+dtu(zt, t, h).
+(5)
+Turning (5) into a regression target and using the sample-conditional velocity v⋆in place of the marginal
+v(zt, t) gives the MeanFlow objective,
+LMF(θ) = E⃦⃦uθ(zt, t, h) −sg(utgt)⃦⃦
+2
+,
+utgt = v⋆−h
+(︁
+v⋆∂zuθ + ∂tuθ
+)︁
+,
+(6)
+where the bracketed term is a Jacobian-vector product computed with forward-mode autodiff, ∂t differentiates
+through both the time input and the interval h = t −r at fixed r, and sg(·) is stop-gradient. When r = t,
+h = 0 and utgt = v⋆, so (6) reduces to ordinary flow matching.
+Bidirectional Flow Matching.
+BiFM [51] adds a consistency term to (6) that queries the network from both
+ends of an interval. The forward query starts at the noisy endpoint and integrates toward the clean one,
+ufwd ≜uθ(zt, t, h) with h ≥0. The backward query starts at the clean endpoint and integrates toward the
+noisy one, over the same interval but from the other end, so it takes the negative interval, ubwd ≜uθ(zr, r, −h).
+The diagonal or instantaneous query uses a zero interval, vθ(z, τ) ≜uθ(z, τ, 0). Because (6) only ever samples
+3
+
+
+h = t −r ≥0, the negative-interval backward query is never directly supervised by LMF. It is supervised only
+by the consistency terms introduced below:
+LBiFM(θ) = 1(t̸=r) · D
+(︁
+sg(ufwd) −ubwd
+)︁
+,
+(7)
+where ufwd is detached and reused from the forward pass already computed for LMF, D(δ) is the per-coordinate
+Pseudo-Huber distance defined in Appendix A.7, and the indicator excludes h = 0. The full BiFM objective is
+LMF +wb λ(k) LBiFM with a linear warm-up λ(k) over training steps k. We provide related work in Section 5.
+3
+Method
+Bidirectional consistency in (7) aligns forward and backward average velocities only at the ground-truth
+endpoints zt and zr, leaving the velocity field unconstrained at nearby off-path states. During inversion,
+however, each imperfect step lands slightly off the true trajectory, querying the network in a regime never seen
+during training. To regularize the field off the path, JBiFM takes a backward step from zr to a reconstructed
+state ˆzt and matches the instantaneous velocities at ˆzt and zt (Section 3.1). We then show why anchoring
+this backward step at the clean endpoint via teacher forcing avoids the degenerate collapse of self-forced
+round trips (Section 3.2), and validate the resulting family of objectives on 2D toy targets before detailing our
+training procedure (Section 3.3). Figure 3 illustrates our framework.
+3.1
+Higher-Order Consistency at Reconstructed States
+To expose the model to off-path states during training, we take a backward step from the clean endpoint zr
+using ubwd = uθ(zr, r, −h) from (7):
+ˆzt ≜zr + h ubwd.
+(8)
+Along the linear path zt = zr + h v⋆, this reconstructed state misses the true endpoint by a single-step error:
+ˆzt −zt = h
+(︁
+ubwd −v⋆)︁
+.
+(9)
+Thus, ˆzt naturally probes the off-path neighborhood visited during inversion without running an expensive
+multi-step rollout.
+Controlling only where a step lands is a zeroth-order constraint on position, which does not prevent the
+velocity field from curving away near ˆzt. To keep trajectories stable across multiple steps, the local flow
+direction at ˆzt should agree with that at zt. Using the instantaneous velocity vθ(z, τ) = uθ(z, τ, 0), we
+introduce a higher-order (HO) consistency loss:
+LHO(θ) = 1(t̸=r) · D
+(︁
+sg[vθ(zt, t)] −vθ(ˆzt, t)
+)︁
+,
+(10)
+where D(δ) is the Pseudo-Huber distance and sg[·] detaches the target branch.
+This objective regularizes the model through two complementary gradient pathways. First, gradients flowing
+through ˆzt update ubwd so that backward steps land in regions whose local flow matches the target state.
+Second, gradients flowing directly through vθ(ˆzt, t) smooth the instantaneous velocity field in the neighborhood
+of zt. To leading order, (10) acts as a Jacobian-weighted regression pulling ubwd toward v⋆while suppressing
+sensitivity to step errors along Jv(zt), which prevents small inversion errors from compounding across steps.
+Proposition 1 (First-order form for the teacher-forced HO term). Let vθ(·, t) be three times continuously
+differentiable, let t̸ = r, and let δ = ˆzt −zt = h (ubwd −v⋆) as in (9). Then
+vθ(ˆzt, t) −vθ(zt, t)
+= Jv(zt) δ + O(∥δ∥2),
+where Jv(zt) ≜∂z uθ(z, t, 0)⃓⃓z=zt
+,
+(11)
+and, for the squared distance,
+LHO =
+h2
+d⃦⃦
+Jv(zt)
+(︁
+ubwd −v⋆)︁⃦⃦2
++ O
+(︁
+h3 ∥ubwd −v⋆∥3)︁
+.
+(12)
+4
+
+
+Figure 3 Overview of the proposed method. Arrows show the steps −h ufwd and +h ubwd.
+3.2
+Teacher Forcing vs. Self Forcing
+A natural alternative is to start the backward step from the model’s own forward landing ˆzr = zt −h ufwd
+rather than the clean endpoint zr. Stepping back gives a self-forced round trip ˆzt = ˆzr + h ˆubwd with
+ˆubwd = uθ(ˆzr, r, −h). Training this round trip to close in latent space (SC-BiFM) enforces zeroth-order self
+forcing, which is equivalent to matching forward and backward directions.
+Proposition 2 (Round-trip closure is direction agreement). For the self-forced round trip,
+ˆzt −zt = h
+(︁
+ˆubwd −ufwd
+)︁
+,
+(13)
+so for t̸ = r, ˆzt = zt if and only if ˆubwd = ufwd.
+Applying the higher-order loss (10) to this self-forced round trip yields a self-consistent HO objective that
+weights the direction disagreement of Proposition 2 by the local Jacobian.
+Proposition 3 (First-order form of the self-consistent HO term). Under the assumptions of Proposition 1,
+with ˆzt = ˆzr + h ˆubwd from the self-forced round trip and the squared norm,
+LHO-SC =
+h2
+d⃦⃦
+Jv(zt)
+(︁
+ˆubwd −ufwd
+)︁⃦⃦2
++ O
+(︁
+h3 ∥ˆubwd −ufwd∥3)︁
+.
+(14)
+In principle, self forcing closes the gap between training and inference by exercising both halves of the
+trajectory traversed during inversion, and LHO-SC vanishes identically at the exact flow map. In practice,
+however, self forcing introduces an optimization pathology: in JSC-BiFM, both ˆubwd and ufwd are learned
+outputs, allowing their disagreement and insensitive directions of Jv to shrink jointly along a degenerate
+escape route. Empirically, this degrades generation quality in our 2D toy experiments (Section 3.3).
+To prevent this collapse, JBiFM keeps the teacher-forced backward lookback (8). Due to discretization drift,
+LHO does not vanish identically at the exact flow map, trading a small bias for a fixed anchor to data: the
+target v⋆is pinned by the ground-truth trajectory, the reconstruction bootstraps a single step from zr, and
+the model is never queried at ˆzr.
+3.3
+From the Constraint Ladder to JBiFM
+Table 1 summarizes the objectives compared in our 2D toy experiments to isolate the impact of higher-order
+constraints on reconstruction and generation: MeanFlow, BiFM, SC-BiFM, JBiFM, JSC-BiFM, and FJBiFM.
+The table reports the anchors, higher-order terms, training ODE steps, and number of model evaluations per
+iteration for each objective. Specifically, SC variants initiate the backward query from the model’s forward
+landing ˆzr, whereas the remaining variants anchor at the analytic endpoint zr, and FJBiFM mirrors the HO
+constraint on the forward side by evaluating vθ(ˆzr, r) against vθ(zr, r).
+5
+
+
+Table 1 The family of objectives under comparison for 2D toy experi-
+ments.
+Objective
+Bidirectional
+Consistency
+Higher-Order
+Terms
+Anchors
+ODE-Steps
+Model-Evals
+MeanFlow
+×
+×
+-
+-
+2
+BiFM
+✓
+×
+zt, zr
+-
+3
+SC-BiFM
+✓
+×
+zt
+zt →ˆzr
+3
+JSC-BiFM
+✓
+✓
+zt
+zt →ˆzr →ˆzt
+5
+JBiFM
+✓
+✓
+zt, zr
+zr →ˆzt
+5
+FJBiFM
+✓
+✓
+zt, zr
+zt →ˆzr
+5
+Figure 2 presents the 2D toy results
+across these variants. Among objectives
+without higher-order terms (BiFM and
+SC-BiFM), BiFM achieves strong gen-
+eration while SC-BiFM achieves strong
+few-step reconstruction, but neither ex-
+cels at both. Adding the self-forced HO
+term in JSC-BiFM degrades generation
+performance. Among the teacher-forced
+higher-order variants (JBiFM and FJB-
+iFM), JBiFM achieves strong generation
+and reconstruction simultaneously, improving over FJBiFM in generation and over BiFM in reconstruction.
+Because ufwd already receives dense differential supervision from LMF while ubwd is supervised only at a
+single endpoint by LBiFM, regularizing the backward landing ˆzt directly targets the main source of inversion
+drift. Taken together, the family forms a ladder of constraints: tying endpoint average velocities (BiFM),
+closing the round trip in latent space via zeroth-order self forcing (SC-BiFM), and matching instantaneous
+velocities across true and reached states (JBiFM). Because only the final rung delivers strong generation and
+reconstruction together, we adopt JBiFM as our main objective:
+LJBiFM(θ) = LMF(θ) + λ(k)
+(︁
+LBiFM(θ) + LHO(θ)
+)︁
+,
+(15)
+where λ(k) is a linear warm-up over training steps k, and JBiFM reduces to BiFM when LHO is omitted.
+Training step and computational cost.
+Each training iteration of JBiFM requires five network evaluations
+without any additional Jacobian-vector products: (1) ufwd = uθ(zt, t, h) and (2) its forward-mode JVP tangent
+for LMF, (3) the backward query ubwd = uθ(zr, r, −h) shared between LBiFM and (8), (4) the detached target
+velocity vθ(zt, t), and (5) the off-path velocity vθ(ˆzt, t) for LHO. Because the two higher-order evaluations are
+standard forward passes without JVPs and the target branch is detached, training overhead remains modest
+while inference requires zero extra evaluations.
+4
+Experiments and Results
+We conduct a series of major experiments to evaluate the proposed method, JBiFM, against baseline methods
+including MeanFlow [53] and BiFM [51]. We train SiT-B/2, SiT-L/2, and SiT-XL/2 models on ImageNet
+256×256 images using SD-VAE latents [34]. Due to the unavailability of code for BiFM, we re-implement the
+method and train it from scratch following the training details provided in the original paper. We train all
+models from scratch for 400k iterations with a batch size of 256 and do not employ any pre-trained weights for
+the SiT models or classifier-free guidance during training. A training step of JBiFM costs about 1.25 to 1.29
+times that of BiFM. Additionally, we evaluate the reconstruction performance on the ImageNet validation set
+using PSNR, SSIM [54], and LPIPS [33], where all models invert with negative intervals.
+We also evaluate the text-to-image generation performance of the models by adapting the SD3-Medium
+model [31] into a few-step student model with MeanFlow, BiFM, and JBiFM using LoRA [8]. We evaluate
+the performance of the distilled models on COCO-5K [41] using FID [24] and CLIP score [1]. Finally, we
+show the effectiveness of the proposed method in real-image editing using RF-Inversion [21] and compare
+the performance of the distilled models against the SD3-Medium teacher model. The detailed training and
+evaluation settings are provided in Appendix B.
+4.1
+ImageNet Experiments
+Table 2 shows the performance of SiT-XL/2 models trained with MeanFlow, BiFM, and JBiFM on ImageNet
+256 × 256 images. Notably, JBiFM achieves the best FID and sFID at every step count. The performance gap
+is more pronounced in the low-step regime, where JBiFM achieves an FID of 21.74 to 14.92 for 1 to 8 steps,
+respectively. The improvement in performance is generally consistent across other metrics such as sFID and
+IS (except NFE=4) with comparable precision and recall.
+6
+
+
+Table 2
+ImageNet 256×256 generation with SiT-XL/2
+(677M), without guidance after 400K iterations. The eval-
+uation metrics are computed on 50K generated samples
+against 50K ImageNet validation samples. The best results
+are highlighted in bold.
+NFE
+Objective
+FID ↓
+sFID ↓
+IS ↑
+Precision ↑
+Recall ↑
+1
+MeanFlow
+23.18
+9.75
+57.6
+0.47
+0.66
+BiFM
+22.58
+9.41
+61.4
+0.48
+0.65
+JBiFM
+21.74
+9.37
+64.0
+0.49
+0.66
+2
+MeanFlow
+18.71
+9.07
+69.2
+0.53
+0.64
+BiFM
+18.27
+8.99
+70.6
+0.53
+0.65
+JBiFM
+17.62
+8.78
+72.7
+0.54
+0.64
+4
+MeanFlow
+16.55
+8.66
+75.0
+0.55
+0.63
+BiFM
+15.89
+8.60
+77.6
+0.55
+0.64
+JBiFM
+15.76
+8.41
+76.8
+0.55
+0.64
+8
+MeanFlow
+16.07
+8.58
+76.1
+0.56
+0.63
+BiFM
+15.34
+8.48
+78.6
+0.56
+0.64
+JBiFM
+14.92
+8.29
+79.3
+0.56
+0.63
+50
+MeanFlow
+15.75
+8.57
+76.1
+0.54
+0.64
+BiFM
+14.93
+8.52
+79.1
+0.55
+0.64
+JBiFM
+14.67
+8.35
+79.8
+0.55
+0.64
+Table 3 ImageNet 256×256 inversion and reconstruc-
+tion with SiT-XL/2 (677M). The evaluation metrics are
+computed across all 50,000 ImageNet validation images.
+NFE denotes the number of inversion steps and regener-
+ation steps under the ground-truth class label. The best
+results are highlighted in bold. The VAE alone gives
+25.0 dB PSNR, 0.709 SSIM, and 0.141 LPIPS.
+NFE
+Metric
+Objective
+1
+2
+4
+8
+PSNR ↑
+MeanFlow
+12.39
+14.56
+15.08
+17.16
+BiFM
+11.97
+11.99
+14.84
+19.56
+JBiFM
+12.93
+14.85
+20.10
+22.25
+SSIM ↑
+MeanFlow
+0.374
+0.419
+0.427
+0.499
+BiFM
+0.327
+0.325
+0.447
+0.598
+JBiFM
+0.358
+0.474
+0.616
+0.665
+LPIPS ↓
+MeanFlow
+0.526
+0.491
+0.459
+0.376
+BiFM
+0.666
+0.618
+0.460
+0.297
+JBiFM
+0.589
+0.390
+0.244
+0.198
+(a) Generation
+(b) Inversion and reconstruction
+Figure 4 ImageNet 256 × 256 results across model sizes
+and step counts. The models are trained for 400K itera-
+tions without guidance. The generation metrics in (a) are
+computed on 50k generated samples against 50k ImageNet
+validation samples, and the reconstruction metrics in (b)
+against the 50k ImageNet validation images.
+Figure 4(a) shows the performance of the meth-
+ods across different model sizes and step counts.
+While the performance gains of JBiFM are more
+pronounced for larger models such as SiT-L/2 and
+SiT-XL/2, all three methods demonstrate close
+performance for smaller models such as SiT-B/2.
+This may be attributed to the limited capacity of
+the smaller models, which may not be able to fully
+leverage the benefits of the proposed method. Sim-
+ilar to SiT-XL/2, the performance gap between
+JBiFM and MeanFlow is more pronounced in the
+low-step regime, with a gradual increase in perfor-
+mance as the number of steps increases.
+Table 3 shows the performance of SiT-XL/2 mod-
+els trained with MeanFlow, BiFM, and JBiFM on
+ImageNet 256 × 256 images for inversion and re-
+construction. While it may seem like MeanFlow
+achieves the best performance at 1 step, all meth-
+ods show poor reconstruction performance at this
+step count.
+The reconstruction performance of
+all models improves with an increasing number of
+steps, with JBiFM achieving the best performance
+across all metrics for 2, 4, and 8 steps. At 4 and
+8 steps, JBiFM improves SSIM by 16.9 and 6.7
+points and lowers LPIPS by 1.89 and 1.50 times
+compared to BiFM [51].
+Figure 4(b) shows the performance of the methods
+across different model sizes and step counts. In general, all model sizes of BiFM and JBiFM demonstrate
+very close performance. However, interestingly, the performance of MeanFlow models at 2, 4, and 8 steps
+deteriorates with increasing model size, with SiT-B/2 showing the best performance and SiT-XL/2 showing
+the worst. Among bidirectional consistency methods, JBiFM demonstrates consistently strong and improved
+7
+
+
+Figure 5 ImageNet 256 × 256 generation and reconstruction using SiT-XL/2 (677M).
+performance across all model sizes and step counts. Figure 5 shows the qualitative results of the models for
+generation and reconstruction. Notably, JBiFM generates higher-quality images with more details and fewer
+artifacts compared to the baseline methods. The reconstruction results of JBiFM are also more faithful to the
+original images, with better preservation of textures and colors.
+4.2
+Text-to-Image Generation
+Table 4 COCO-5K generation for the principled few-step
+text-to-image distillation of SD3. Our few-step models are
+trained with adaptive weighting p = 0.75 for 32K steps. The
+guidance value is set to 4. At each NFE, the best value is in
+bold and the second best is underlined, decided on unrounded
+values.
+Model
+NFE FID ↓sFID ↓CLIP ↑Precision ↑Recall ↑
+SD3-Medium
+28
+26.98
+87.44
+26.76
+0.73
+0.43
+SD3-Medium
+8
+28.67
+88.36
+27.17
+0.65
+0.39
+MeanFlow
+8
+26.86
+91.43
+26.12
+0.73
+0.43
+BiFM
+8
+27.01
+91.16
+26.13
+0.72
+0.43
+JBiFM
+8
+26.68
+90.79
+26.24
+0.73
+0.42
+MeanFlow
+4
+27.61
+91.24
+26.41
+0.69
+0.42
+BiFM
+4
+26.34
+90.12
+26.36
+0.70
+0.44
+JBiFM
+4
+25.39
+89.94
+26.41
+0.72
+0.46
+MeanFlow
+2
+32.80
+92.11
+26.39
+0.57
+0.39
+BiFM
+2
+33.00
+91.97
+26.42
+0.58
+0.39
+JBiFM
+2
+28.32
+91.06
+26.47
+0.63
+0.43
+MeanFlow
+1
+62.34
+97.64
+26.05
+0.26
+0.30
+BiFM
+1
+57.02
+96.43
+26.14
+0.30
+0.32
+JBiFM
+1
+49.50
+95.63
+26.09
+0.36
+0.36
+To demonstrate the effectiveness of JBiFM in text-
+to-image generation, we adapt Stable Diffusion
+3 (SD3) [31] into a few-step student model using
+LoRA [8]. We update the MMDiT architecture
+of SD3-Medium to embed timestep interval and
+guidance information into the model. We train the
+student models using MeanFlow, BiFM, and JB-
+iFM for 32K iterations with a batch size of 32 on
+one million samples from the Recap-DataComp-
+1B [43] dataset. In the MeanFlow [53] objective,
+we employ the marginals from the frozen pre-
+trained SD3-Medium model as the teacher instead
+of analytical velocity. The models are trained on
+512×512 images with an effective guidance range
+of [1, 4] and adaptive weighting of p = 0.75 for
+generation and p = 1 for editing. All evaluations
+are conducted at 512×512 resolution. We follow
+the guidance formulation from MeanFlow [53].
+Table 4 shows the performance comparison of the
+principled few-step text-to-image models distilled
+from SD3 [31] using MeanFlow, BiFM, and JBiFM
+across different NFEs with a guidance value of
+4. Notably, JBiFM achieves the best FID, sFID,
+precision, and recall for NFEs of 1, 2, and 4 among all few-step models. For an NFE of 8, JBiFM achieves the
+best FID and precision, while SD3-Medium achieves the best sFID and CLIP score. The gap is largest at 1
+and 2 steps, where JBiFM lowers FID by 7.52 and 4.48 over the next-best few-step model, and narrows as all
+models approach the teacher at 8 steps. In one-step generation, all methods show significant degradation,
+8
+
+
+Figure 6 Text-to-image generation and stroke-to-image editing using principled few-step distillation of SD3-Medium.
+The models are trained for 32K iterations with adaptive weighting p = 1 and inference is performed with guidance of 4.
+Additional samples are provided in Appendix D.4.
+with FID values almost doubling compared to 2-step generation alongside lower precision and recall.
+Table 5 PIE-Bench [45] evaluation of the principled few-
+step text-to-image distillation of SD3. SD3-Medium [31]
+employs a CFG of 4, while our few-step models employ a
+guidance embedding value of 4. The models are trained
+with adaptive weighting p = 1.0. At each NFE, the
+best value is in bold and the second best is underlined,
+decided on unrounded values.
+Model
+NFE
+LPIPS ↓
+PSNR ↑
+SSIM ↑
+CLIP ↑
+SD3-Medium
+28
+0.203
+17.58
+0.745
+24.28
+SD3-Medium
+16
+0.211
+17.81
+0.740
+24.04
+MeanFlow
+16
+0.188
+18.48
+0.757
+23.24
+BiFM
+16
+0.167
+18.70
+0.776
+23.25
+JBiFM
+16
+0.149
+19.28
+0.792
+23.07
+SD3-Medium
+8
+0.229
+17.95
+0.723
+23.44
+MeanFlow
+8
+0.211
+18.46
+0.732
+22.72
+BiFM
+8
+0.170
+19.04
+0.771
+22.70
+JBiFM
+8
+0.150
+19.67
+0.783
+22.54
+SD3-Medium
+4
+0.265
+17.23
+0.697
+21.85
+MeanFlow
+4
+0.276
+17.83
+0.692
+21.38
+BiFM
+4
+0.233
+18.67
+0.720
+21.88
+JBiFM
+4
+0.225
+19.01
+0.720
+21.63
+Table 5 shows the image-editing performance on the
+PIE-Bench [45] dataset using RF-Inversion [21] with
+the few-step distilled models. Notably, JBiFM achieves
+improved background preservation among few-step
+models with the best LPIPS and PSNR at every step
+count and the best SSIM at 8 and 16 steps.
+The
+gap in performance between these methods is more
+pronounced around the 8-step regime, where JBiFM
+achieves 0.150 LPIPS, 19.67 PSNR, and 0.783 SSIM
+compared to BiFM’s 0.170 LPIPS, 19.04 PSNR, and
+0.771 SSIM. As BiFM releases no code and published
+image editing methods employ different backbones
+and inversion protocols, we compare the objectives
+on one backbone under one protocol. Figure 6 and
+Figure 1 show the qualitative results of the few-step
+distilled models for text-to-image generation, image
+editing, and stroke-to-image generation. The appendix
+provides additional qualitative and quantitative exper-
+iments, results, and experimental settings.
+5
+Related Work
+Diffusion and Flow Matching. Over the past few years, diffusion models [12, 14, 48] and flow matching models
+[50, 44, 25] have demonstrated great success in generative modeling, enabling the synthesis of high-quality
+images. These models iteratively refine a noisy input to produce a clean output from the target distribution.
+With the advent of transformer-based architectures [42, 26, 9] and scaling up to large datasets, models such
+as Stable Diffusion [34], Stable Diffusion XL [32], Flux [17], and SD3 [31] have achieved remarkable results
+in text-to-image generation. However, the iterative nature of these models often leads to slow inference,
+9
+
+
+motivating research into faster sampling methods.
+Few-Step Image Generation. To accelerate the sampling process, several approaches have been proposed
+exploring strategies such as employing different samplers [14, 22], distillation [39, 3], etc. Among these
+works, principled few-step generation methods such as Consistency Models [37, 49, 5, 47], Flow Map methods
+[29, 28, 16, 20] and MeanFlow [53] employ theoretically grounded training objectives to enable high-quality
+generation in a few steps. Consistency Models [37] impose consistency constraints on the model’s predictions
+across different time steps encouraging the model to generate the same endpoints from different starting points.
+Flow Map methods [29, 28, 16, 20] are designed to learn flow maps i.e., mappings between arbitrary time
+points, allowing the model to traverse large time intervals directly. MeanFlow [53] parameterizes the average
+velocity over any time interval, enabling strong one- and few-step generation from scratch. However, these
+methods primarily focus on forward generation, with Flow Map Matching [29] only demonstrating inversion
+qualitatively even though it learns the inverse map.
+Inversion and Editing. The strong generation capabilities of diffusion and flow matching models have also been
+leveraged for image editing tasks. Training-free editing methods rely on techniques such as DDIM inversion
+[14] to map real images into the latent space along a deterministic trajectory before applying desired edits.
+Building on this, methods such as Prompt-to-Prompt [2] and PnP-Features [27] further enhance editing
+capabilities by manipulating intermediate attention and feature maps during generation, allowing for more
+precise structural control over the output. Additionally, to address the drift that occurs during inversion,
+several methods have been proposed to improve the inversion process by employing per-step optimization [35],
+exactly invertible or higher-order samplers [4, 15], trajectory corrections [45, 21], auxiliary inversion networks
+[40, 30], and specialized few-step inversion heuristics [7, 11]. To enable few-step editing, Bidirectional Flow
+Matching (BiFM) [51] exploits the symmetry of MeanFlow to train a single network capable of both few-step
+generation and inversion. Specifically, BiFM ties the forward and backward average velocities over the same
+interval, allowing the model to perform both tasks effectively.
+Exposure Bias, Self-Forcing, and Consistency at Self-Generated States. Exposure bias arises during inference
+where models trained on ground-truth inputs are sampled on their own outputs, leading to a mismatch
+between training and sampling distributions. This phenomenon has been studied in sequence models [36] and
+diffusion samplers [23]. Self-Forcing [46] addresses this issue by training autoregressive video diffusion models
+on their own rollouts, mitigating exposure bias. While not explicitly designed to reduce exposure bias, prior
+flow map methods such as Lagrangian Self-Distillation (LSD) [28] and Terminal Velocity Matching (TVM)
+[19] also incorporate self-generated states during training, where the model’s velocity at the end point of its
+own flow map serves as the target for the time derivative of the flow map. On the other hand, Flow Map
+Matching [29] explores round-trip consistency by training the model to map from a self-generated state back
+to the original state along with velocity matching. Finally, similar to BiFM [51], Bidirectional Consistency
+Models [18] enable the network to learn both generation and inversion, while also employing self-generated
+states.
+The higher order terms in our objectives differ from these prior works in different aspects. Rather than
+formulating a new Lagrangian or Eulerian flow map objective, we build on MeanFlow [53] which is closely
+related to the Eulerian flow map objective, and BiFM [51] which adds bidirectional consistency constraints
+to MeanFlow enabling the model to learn both generation and inversion. In self-forcing objectives such as
+SC-BiFM and JSC-BiFM, a round trip self-consistency constraint is imposed during training, as in Flow Map
+Matching [29]. However, our objectives have two key distinctions from Flow Map Matching. First, Flow Map
+Matching matches the instantaneous velocity at the end of the round trip with the analytical velocity, whereas
+JSC-BiFM matches it with the model’s own instantaneous velocity at the interpolant. Second, our objectives
+always retain the MeanFlow objective, whereas the direct training objective of Flow Map Matching is based
+on the Lagrangian flow map objective.
+With Xt→r(z) = z −h uθ(z, t, h), Xr→t(z) = z + h uθ(z, r, −h) and ˆzr = Xt→r(zt), the direct training
+objective of Flow Map Matching reads
+LFMM =⃦⃦
+Xr→t(ˆzr) −zt⃦⃦
+2
++⃦⃦∂tXr→t(ˆzr) −v⋆⃦⃦
+2
+,
+(16)
+whereas JSC-BiFM detaches the forward step in ˆzr and, with ˆubwd = uθ(ˆzr, r, −h) and ˆzt = ˆzr + h ˆubwd,
+10
+
+
+minimizes
+LJSC-BiFM = LMF + D
+(︁
+sg(ufwd) −ˆubwd
+)︁
++ D
+(︁
+sg[vθ(zt, t)] −vθ(ˆzt, t)
+)︁
+,
+(17)
+and SC-BiFM omits the last term.
+JBiFM and FJBiFM objectives evaluate the model’s instantaneous velocity at the state reached by its own
+step from a ground-truth interpolant. While this resembles LSD and TVM, it should be noted that these
+methods employ the instantaneous velocity at the end point of the flow map as a frozen target for the time
+derivative of the flow map, and they are formulated for the generation direction, i.e., noise to data. In contrast,
+our objectives are designed for bidirectional models, where we train the velocity at the reached state toward
+the model’s detached velocity at the ground-truth interpolant at the same time. This encourages the local
+flow at the reached state to agree with that at the true state, in addition to the MeanFlow and BiFM objectives.
+LSD and TVM minimize⃦⃦
+∂rXt→r(zt) −sg[vθ(ˆzr, r)]⃦⃦
+2
++⃦⃦vθ(zr, r) −v⋆⃦⃦
+2
+,
+(18)
+where v⋆is the analytical velocity, whereas the higher order terms of JBiFM and FJBiFM are
+D
+(︁
+sg[vθ(zt, t)] −vθ(zr + h ubwd, t)
+)︁
+,
+D
+(︁
+sg[vθ(zr, r)] −vθ(zt −h ufwd, r)
+)︁
+.
+(19)
+6
+Conclusion
+In this paper, we investigated how bidirectional average-velocity models should be trained at the off-path
+states visited during inversion. While BiFM and MeanFlow rely strictly on teacher forcing and never observe
+states reached by the model’s own steps, pure self forcing removes this mismatch at the cost of unanchoring
+from the data manifold and degrading generation. We introduced JBiFM, which extends BiFM with a single
+teacher-forced higher-order term that aligns the instantaneous velocity at the state reached by the model’s
+backward step with the field at the true state. On ImageNet 256×256, JBiFM improves reconstruction over
+BiFM across all model scales and strengthens generation at larger scales. When distilling SD3-Medium,
+JBiFM achieves the strongest few-step FID and best background preservation in real-image editing over
+MeanFlow and BiFM.
+11
+
+
+Appendix
+A
+Theoretical Analysis and Proofs
+This appendix provides detailed proofs of the propositions presented in Section 3 and elaborates on the
+theoretical properties of the higher-order consistency constraints. Throughout, we denote the time interval by
+h = t −r ≥0.
+Notation.
+At a fixed time t, we write the instantaneous velocity field as vθ(z) = uθ(z, t, 0): Rd →Rd. We
+assume that vθ is three times continuously differentiable in a neighborhood around zt, and asymptotic notation
+O(·) denotes a term bounded by a constant times its argument as the perturbation δ goes to zero. At state
+zt, Jv(zt) ∈Rd×d denotes the Jacobian of vθ, with entries [Jv]ij = ∂vi/∂zj, and Hv denotes its Hessian at
+zt, whose action on two vectors a, b ∈Rd is the vector Hv[a, b] with entries ∑︁
+j,k
+∂2vi
+∂zj ∂zk
+ajbk.
+A.1
+Setup for Higher-Order Consistency
+Recall from Eqn. (3) that states along the linear interpolation path satisfy αs = 1 −s and σs = s. Evaluating
+the difference between endpoints gives
+zt −zr = (αt −αr) x + (σt −σr) ϵ
+= (r −t) x + (t −r) ϵ
+= h (ϵ −x) = h v⋆,
+(20)
+where v⋆= ϵ −x is the constant analytical velocity defined in Eqn. (2). Using the teacher-forced backward
+reconstruction ˆzt ≜zr + h ubwd from Eqn. (8), the difference from the true state is
+ˆzt −zt =
+(︁
+zr + h ubwd
+)︁
+−
+(︁
+zr + h v⋆)︁
+= h
+(︁
+ubwd −v⋆)︁
+,
+(21)
+which establishes Eqn. (9). The pair zt, zr is built from one sample (x, ϵ) and does not lie on one trajectory of
+the marginal ODE. An exact backward step of the marginal flow from zr therefore lands at Φr→t(zr), where
+Φ is the flow map of the marginal ODE, and this point in general differs from zt. We call this gap between the
+analytical interpolant and the marginal flow the drift. Standard training queries the model only at interpolant
+states such as zt and zr, while inversion and reconstruction query it at the states its own steps reach, such as
+ˆzt. Training never sees these reconstructed states, which is the exposure bias known for diffusion samplers
+[23]. The higher-order consistency term LHO in Eqn. (10) enforces local flow agreement at the reconstructed
+state ˆzt by comparing the instantaneous velocity at ˆzt with that at zt. It trains the field at a state that the
+model’s own backward step produces, while the step itself starts from the ground-truth state zr.
+A.2
+Teacher-forced Higher-Order Consistency
+BiFM.
+In the BiFM objective [51], two timesteps t and r are sampled independently and ordered such that
+t ≥r. The model is queried at both endpoints for the forward and backward velocities, ufwd = uθ(zt, t, h)
+and ubwd = uθ(zr, r, −h). The BiFM loss enforces agreement between these two velocities over the interval h.
+JBiFM.
+In the proposed JBiFM objective, we additionally compute the reconstructed state ˆzt = zr + h ubwd
+and evaluate the instantaneous velocity at this reconstructed state, vθ(ˆzt, t). The higher-order consistency
+term LHO then penalizes the difference between this velocity and the model’s velocity at the true state,
+vθ(zt, t), enforcing local flow agreement at the reconstructed state. This term trains the field at the state that
+the model’s own backward step reaches, which training on interpolant states never visits.
+FJBiFM.
+The FJBiFM objective changes the reconstructed state from backward i.e., r →t to forward
+i.e., t →r. The reconstructed state is ˆzr = zt −h ufwd, and the higher-order consistency term evaluates
+the difference between vθ(ˆzr, r) and vθ(zr, r). This variant enforces local flow agreement at the forward-
+reconstructed state, providing an alternative perspective on higher-order consistency.
+12
+
+
+A.3
+Self-Consistent Higher-Order Consistency
+SC-BiFM.
+In the self-consistent formulation, the forward step starting from zt arrives at the predicted clean
+state ˆzr = zt −h ufwd. The backward step then queries the network from this predicted state to return to time
+t, yielding ˆzt = ˆzr + h ˆubwd, where ˆubwd = uθ(ˆzr, r, −h). Because it starts from ˆzr, this backward velocity
+differs from the BiFM backward velocity ubwd = uθ(zr, r, −h). Substituting ˆzr into the expression for ˆzt gives
+ˆzt =
+(︁
+zt −h ufwd
+)︁
++ h ˆubwd
+= zt + h
+(︁
+ˆubwd −ufwd
+)︁
+.
+(22)
+Subtracting zt from both sides, the round-trip reconstruction error is
+ˆzt −zt = h
+(︁
+ˆubwd −ufwd
+)︁
+.
+(23)
+For any non-trivial interval where t̸ = r (so h > 0), the round trip closes exactly (ˆzt = zt) if and only if
+ˆubwd = ufwd. Unlike Eqn. (9), where the clean state zr and the target velocity v⋆are fixed by the ground-truth
+data interpolant, both directions in (23) are parameterized by the learned network.
+JSC-BiFM.
+The JSC-BiFM objective adds a higher-order consistency term on top of SC-BiFM. The
+reconstructed state ˆzt is obtained from the self-consistent round trip, and the higher-order term penalizes the
+difference between vθ(ˆzt, t) and vθ(zt, t). This encourages the model to produce consistent velocities at the
+reconstructed state, and it trains the field at the self-generated round-trip state.
+A.4
+Taylor Expansion of Velocity Differences
+Both higher-order consistency terms evaluate differences of the form ∥vθ(zt + δ) −vθ(zt)∥2, where δ = h e
+represents a state disagreement vector scaled by interval length h. We expand this expression around zt for a
+general perturbation δ. Taylor’s theorem applied to vθ around zt gives
+g ≜vθ(zt + δ) −vθ(zt)
+= Jv(zt) δ +
+1
+2Hv[δ, δ] + R,
+(24)
+with remainder bounded by ∥R∥= O(∥δ∥3). Truncating the second-order and higher terms yields Eqn. (11),
+since ∥Hv[δ, δ]∥≤∥Hv∥∥δ∥2.
+We define A ≜Jv(zt) δ and B ≜1
+2Hv[δ, δ]. The squared norm then expands as
+∥g∥2 = ∥A∥2 + 2⟨A, B⟩+ ∥B∥2
++ 2⟨A + B, R⟩+ ∥R∥2.
+(25)
+Because ∥A∥= O(∥δ∥), ∥B∥= O(∥δ∥2), and ∥R∥= O(∥δ∥3), the final three terms are bounded by O(∥δ∥4).
+Collecting terms gives
+∥g∥2 = ∥Jv(zt) δ∥2 +
+⟨︁
+Jv(zt) δ, Hv[δ, δ]
+⟩︁
++ O(∥δ∥4).
+(26)
+Substituting δ = h e and utilizing the linearity of Jv and bilinearity of Hv, we obtain
+∥g∥2 = h2∥Jv(zt) e∥2 + h3⟨︁
+Jv(zt) e, Hv[e, e]
+⟩︁
++ O(h4∥e∥4).
+(27)
+For small h, the leading term dominates, because the Cauchy-Schwarz inequality bounds the h3 term by
+h3∥Jv(zt)∥∥Hv∥∥e∥3. To leading order, the higher order term therefore penalizes the disagreement e through
+the Jacobian as h2∥Jv(zt) e∥2, and it does not penalize the components of e in the null space of Jv(zt). When
+t = r, the interval vanishes (h = 0), implying δ = 0 and g = 0.
+13
+
+
+A.5
+Proof of Proposition 1
+Using the established Taylor expansion, we derive the first-order form of the teacher-forced higher-order
+consistency term stated in Proposition 1. From Appendix A.1, the reconstruction error is δ = ˆzt −zt =
+h (ubwd −v⋆). Substituting this perturbation into the Taylor expansion (24) yields
+vθ(ˆzt, t) −vθ(zt, t) = Jv(zt) δ +
+1
+2Hv[δ, δ] + R
+= Jv(zt) δ + O(∥δ∥2),
+(28)
+where Jv(zt) ≜∂zuθ(z, t, 0)⃓⃓z=zt
+, proving Eqn. (11).
+For t̸ = r, the indicator in Eqn. (10) satisfies 1(t̸=r) = 1. For the squared distance, D is the mean squared
+error, with sg[vθ(zt, t)] −vθ(ˆzt, t) = −g, the objective becomes
+LHO = 1
+d ∥g∥2.
+(29)
+Substituting the disagreement vector e = ubwd −v⋆into the expansion (27) then yields
+LHO =
+h2
+d⃦⃦
+Jv(zt)
+(︁
+ubwd −v⋆)︁⃦⃦2
++ O
+(︁
+h3 ∥ubwd −v⋆∥3)︁
+,
+(30)
+which completes the proof of Eqn. (12).
+A.6
+Proof of Proposition 2 and Proposition 3
+Similarly, we derive the first-order form for the self-consistent higher-order objective stated in Proposition 3.
+In the self-consistent formulation described in Section 3, the backward reconstruction begins at the model-
+predicted clean endpoint ˆzr = zt −h ufwd, giving ˆzt = ˆzr + h ˆubwd with ˆubwd = uθ(ˆzr, r, −h).
+From
+Appendix A.3, the round-trip displacement is
+δ = ˆzt −zt = h (ˆubwd −ufwd).
+(31)
+This identity, derived in Appendix A.3, proves Proposition 2.
+Defining the self-consistent disagreement vector e ≜ˆubwd −ufwd, we have δ = h e and substituting into the
+(27) gives
+LHO-SC =
+h2
+d⃦⃦
+Jv(zt)
+(︁
+ˆubwd −ufwd
+)︁⃦⃦2
++ O
+(︁
+h3 ∥ˆubwd −ufwd∥3)︁
+,
+(32)
+which establishes Eqn. (14). From Eqn. (12) and Eqn. (14), it may be observed that both the first order
+terms of the teacher-forced and self-consistent higher-order objectives share the same quadratic envelope h2/d
+and exclusively differ in the disagreement vector e.
+Null-space errors.
+In both objectives, it may be observed that the higher order term does not penalize the
+components of e in the null space of Jv(zt) at first order. This error e in the null space can potentially
+displace the state by about h e, and since the model’s velocity field does not respond to displacements along
+these directions, the error may compound over successive steps. However, other consistency terms, such as
+the BiFM term in JBiFM and FJBiFM, and the SC-BiFM term in JSC-BiFM, penalize discrepancies in every
+coordinate with the same weight, which helps to mitigate this limitation. Additionally, since the MeanFlow
+[53] term supervises the forward velocity ufwd directly, it indirectly supervises the backward velocity ubwd
+through the BiFM term, which helps to reduce the null-space error. It should also be noted that during
+training of JSC-BiFM, our implementation detaches ufwd, but ˆubwd and the field at ˆzt are still trained through
+the residual, so the residual can also be reduced along such directions. We hypothesize that this may be one
+reason why JSC-BiFM underperforms compared to JBiFM.
+14
+
+
+The HO term is not redundant with MeanFlow or BiFM.
+Our method JBiFM is built on top of the MeanFlow
+[53] and BiFM [51] objectives and is not redundant with either. LMF samples only non-negative intervals
+h ≥0, so it never trains the network on the backward query ubwd = uθ(zr, r, −h). LBiFM pulls ubwd toward
+the detached ufwd, which LMF pulls toward the MeanFlow target, so the two objectives tie ubwd to the data
+only indirectly. Moreover, LMF and LBiFM query the model only at interpolant states, whereas the higher
+order term also trains the velocity field at ˆzt, the state reached by the model’s own backward step, which
+inversion visits but standard training does not. It therefore targets the exposure bias described in Appendix
+A.1 and encourages the local flow at the reached state to agree with that at the ground-truth state zt, which
+complements both objectives.
+A.7
+Pseudo-Huber Distance
+All bidirectional and higher order terms employ a per-coordinate version of the Pseudo-Huber distance of [49],
+averaged over the d latent dimensions,
+D(δ) = 1
+d
+d
+∑︂
+i=1
+(︁
+δ2
+i + ε
+)︁1/2
+,
+(33)
+with ε = 10−5 in every experiment. Propositions 1 and 3 are stated for the squared distance 1
+d∥δ∥2.
+B
+Hyperparameters and Training Details
+Table 7 summarizes the training configuration for the 2D toy experiments, ImageNet 256×256 experiments,
+and SD3 distillation. The 2D toy experiments employ a simple MLP architecture with a width of 512 and are
+trained on sampled targets. The ImageNet experiments use SiT-B/2, L/2, and XL/2 architectures and are
+trained on the ImageNet training set for around 400k iterations with a batch size of 256 i.e., 80 epochs. The
+text-to-image generation experiments utilize LoRA [8] of rank 256 and α = 256 to adapt the state-of-the-art
+SD3-Medium [31] into a few-step image generation model. The training employs the Recap-DataComp-1B
+[43] dataset with 1M images for 32,000 iterations with a batch size of 32 per step.
+Table 6 ImageNet 256 × 256 FID of SiT models trained
+for 80 epochs without guidance with 50 sampling steps.
+† represents the results reported in the BiFM paper [51].
+Model
+Epochs
+FID↓
+SiT-B/2†
+80
+33.0
+SiT-B/2 + BiFM†
+80
+27.8
+SiT-B/2 + BiFM (Our Reimpl.)
+80
+29.88
+SiT-B/2 + JBiFM (Ours)
+80
+31.10
+SiT-L/2†
+80
+18.8
+SiT-L/2 + BiFM†
+80
+16.4
+SiT-L/2 + BiFM (Our Reimpl.)
+80
+16.94
+SiT-L/2 + JBiFM (Ours)
+80
+16.53
+SiT-XL/2†
+80
+17.2
+SiT-XL/2 + BiFM†
+80
+15.5
+SiT-XL/2 + BiFM (Our Reimpl.)
+80
+14.93
+SiT-XL/2 + JBiFM (Ours)
+80
+14.67
+The LoRA [8] covers the image-stream attention pro-
+jections, the MLPs, and the adaptive-norm, embed-
+ding and output projections of the MMDiT, following
+Flash-SD3 [6]. We do not adapt any of the text-
+stream attention projections, which are frozen to
+the pre-trained SD3-Medium weights. We adapt the
+MMDiT architecture to embed the interval and guid-
+ance embeddings, which are trained in full. The out-
+put layers of these embeddings are initialized from
+zero, so that the model starts from the pre-trained
+SD3-Medium weights and learns to adapt to few-step
+generation. We employ SD3’s time shift of 3 for the
+training and inference of the few-step students. We
+employ an Euler sampler from t = 1 to t = 0 for
+sample images for both class-conditional ImageNet
+and text-to-image experiments. The models query
+the network with the current timestep tcur and the
+interval h = tcur −tnext of each step.
+Since BiFM [51] has not publicly released code, we re-implement it based on the details provided in its paper.
+We add the BiFM consistency term of Eqn. (7) to our MeanFlow implementation with the settings in Table
+7, and train every model with the same budget. Table 6 compares our reimplementation with the results
+reported by BiFM at 50 NFEs. Our reimplementation reaches FIDs within 2.1 points of the reported BiFM
+results for SiT-B/2 and about 0.6 points for SiT-L/2 and a lower FID for SiT-XL/2. JBiFM further lowers
+the FID of our BiFM at SiT-L/2 and SiT-XL/2, while at SiT-B/2 it is higher.
+15
+
+
+Table 7 Training configuration. ImageNet follows the MeanFlow recipe except for the 80-epoch budget and no guidance.
+The SD3 column is the recipe of the final students.
+2D Targets
+ImageNet 256 × 256
+SD3 Distillation, 512 × 512
+Network
+MLP, width 512
+SiT-B/2, L/2, XL/2
+SD3-Medium, LoRA Rank 256, α = 256
+Conditioning
+Null or Class
+Class
+SD3 Text Encoders, Guidance w
+Training data
+Sampled targets
+ImageNet train
+Recap-DataComp-1B, 1M images
+Iterations
+20K
+400K (80 epochs)
+32,000
+Batch size
+4096
+256
+32
+Optimiser
+Adam
+Adam
+Adam
+Learning rate
+10−3
+10−4
+5 × 10−6, linear to 0 after 29.5K
+(β1, β2)
+(0.9, 0.999)
+(0.9, 0.95)
+(0.9, 0.95)
+Weight Decay
+0
+0
+0
+Gradient Clipping
+–
+1.0
+1.0
+EMA Decay
+none
+0.9999
+0.999
+Mixed Precision
+–
+bf16
+bf16
+Condition Dropout
+0
+0
+0.1
+Path
+linear
+linear
+linear
+Time Sampler
+uniform
+logit-normal (−0.4, 1.0)
+logit-normal (−2, 2), Shift 3
+Fraction with r̸ = t
+0.75
+0.25
+0.75
+MeanFlow Weighting
+uniform, mean
+adaptive, p = 1
+adaptive, p = 0.75 (Generation) or p = 1 (Editing)
+Robust Distance ε (D in BiFM and HO terms)
+10−5
+10−5
+10−5
+Loss weights wb, wh
+1
+1
+1
+Warm-up λ(k)
+Linear till 1K
+Linear till 10K
+Linear till 2.5K
+Teacher
+–
+–
+SD3-Medium, Unguided Conditional
+Guidance
+–
+–
+As in MeanFlow [53], κ = 0.5, w′ ∼U[1, 4]
+C
+RF-Inversion with Average Velocities
+We conduct few-step text-to-image editing experiments using the RF-Inversion [21]. Since RF-Inversion is
+designed for flow-matching models that predict the instantaneous velocity, we slightly adapt it to our setting
+of models that predict the average velocity over the interval h. Specifically, we replace the instantaneous
+velocity uθ(z, t) in RF-Inversion with the average velocity uθ(z, t, h) of our models over the interval h. This
+allows us to apply RF-Inversion to our few-step distilled models while preserving the benefits of the original
+method. We redefine the inversion and editing steps as follows, where γ and η are the inversion and editing
+guidance scales, respectively, and τ is the fraction of steps to apply editing guidance.
+Let 1 = σ0 > σ1 > · · · > σN = 0 be the generation grid with steps ∆i = σi −σi+1, let x be the latent of the
+source image and ϵ ∼N(0, I). The inversion process starts from the latent of the source image and takes one
+backward step under the empty prompt ∅,
+ui = uθ(zσi+1, σi+1, −∆i | ∅),
+ˆui = ui + γ
+(︂ϵ −zσi+1
+1 −σi+1
+−ui
+)︂
+,
+zσi = zσi+1 + ∆i ˆui.
+(34)
+During editing, the process starts from the inverted zσ0 and, for i = 0, . . . , N −1, takes one forward step
+under the edit prompt c,
+vi = −uθ(zσi, σi, ∆i | c),
+ˆvi = vi + ηi
+(︂x −zσi
+σi
+−vi
+)︂
+,
+zσi+1 = zσi + ∆i ˆvi,
+(35)
+with ηi = η for i < ⌊τN⌋and ηi = 0 otherwise. With γ = η = 0, (34) is the backward step of Eqn. (8)
+and (35) is the MeanFlow step zr = zt −h uθ(zt, t, h), respectively. For SD3-Medium, uθ is replaced by its
+instantaneous velocity, and classifier-free guidance is used only in the editing pass.
+As RF-Inversion does not provide a setting for few-step editing, we employ a common setting on PIE-Bench
+for every model. We set γ = 0, so that the inversion follows each model’s own backward steps without the
+controller pulling it toward the noise, and the reconstruction reflects the inversion of each objective. During
+16
+
+
+editing we employ η = 0.5 on the first quarter of the steps (τ = 0.25), which preserves the layout of the source
+image while the remaining steps apply the edit. The inversion utilizes the empty prompt, and the students
+invert at guidance w = 1 and edit at w = 4.
+For stroke-to-image generation, we follow the LSUN protocol of RF-Inversion [21] with γ = 0.5 and η = 0.9.
+Here τ is a step index rather than a fraction. The inversion runs only to σs, generation starts at step s, and η
+is applied up to step τ. SD3-Medium employs (s, τ) = (3, 5) at 28 steps as in [21], and the students employ
+(s, τ) = (2, 3), (1, 2) and (0, 1) at 16, 8 and 4 steps, which start and stop the guidance at similar noise levels.
+D
+Additional Results
+D.1
+PIE-Bench with Editing Guidance η = 0.7
+Table 8 PIE-Bench [45] evaluation with the RF-Inversion
+editing guidance η = 0.7 instead of η = 0.5. All other
+settings are as in Table 5. At each NFE, the best value
+is in bold and the second best is underlined, decided on
+unrounded values.
+Model
+NFE LPIPS ↓PSNR ↑SSIM ↑CLIP ↑
+SD3-Medium
+28
+0.161
+19.15
+0.780
+24.02
+SD3-Medium
+16
+0.167
+19.40
+0.776
+23.81
+MeanFlow
+16
+0.141
+20.17
+0.800
+22.70
+BiFM
+16
+0.134
+20.03
+0.803
+22.61
+JBiFM
+16
+0.124
+20.54
+0.815
+22.50
+SD3-Medium
+8
+0.188
+19.45
+0.755
+23.26
+MeanFlow
+8
+0.157
+20.02
+0.778
+22.40
+BiFM
+8
+0.133
+20.30
+0.802
+22.20
+JBiFM
+8
+0.125
+20.88
+0.810
+22.18
+SD3-Medium
+4
+0.230
+18.43
+0.719
+21.94
+MeanFlow
+4
+0.205
+19.50
+0.738
+21.36
+BiFM
+4
+0.161
+20.18
+0.770
+21.58
+JBiFM
+4
+0.165
+20.60
+0.762
+21.43
+Table 9 Stroke-to-image with RF-Inversion [21] on 300
+LSUN bedroom and 300 church strokes. L2 to the stroke
+measures faithfulness and KID (×103, standard deviation
+3 to 6) measures realism, both lower is better.
+The
+students use p = 1 at 512×512, and SD3-Medium also
+runs at 512×512 with CFG 4. At each NFE, the best
+student is in bold and the second best is underlined.
+L2 ↓
+KID ↓
+Model
+NFE Bedroom Church Bedroom Church
+SD3-Medium
+28
+63.0
+63.0
+34.4
+71.0
+MeanFlow
+16
+58.3
+56.6
+42.6
+60.0
+BiFM
+16
+57.4
+56.5
+41.3
+62.6
+JBiFM
+16
+55.9
+55.2
+38.7
+58.2
+MeanFlow
+8
+46.8
+44.9
+43.9
+65.7
+BiFM
+8
+45.2
+44.0
+45.7
+69.7
+JBiFM
+8
+44.4
+43.2
+40.0
+66.9
+MeanFlow
+4
+49.0
+47.4
+46.3
+69.9
+BiFM
+4
+47.6
+46.4
+49.1
+73.9
+JBiFM
+4
+46.6
+45.8
+43.6
+70.8
+Table 8 shows the PIE-Bench evaluation with a stronger editing guidance η = 0.7. A larger η pulls the edit
+closer to the source image, which improves the preservation of the unedited region for every model. This
+is reflected in the improved PSNR and SSIM of every model at every step count compared to results with
+η = 0.5 in Table 5. At 16 and 8 NFEs, JBiFM achieves the best LPIPS, PSNR and SSIM among the few-step
+models, as with η = 0.5. At 4 NFEs, JBiFM achieves the best PSNR, while BiFM achieves the best LPIPS
+and SSIM. Compared with the CLIP score of 20.21 for the unedited source images with the target prompts,
+the few-step models achieve CLIP scores 1.15 to 3.04 points higher at η = 0.5 and 0.7. A larger η improves
+the LPIPS and lowers the CLIP score of every few-step model.
+D.2
+Sweep of the Editing Guidance
+Table 10 reports the LPIPS and CLIP scores of BiFM and JBiFM for editing guidance η from 0.3 to 0.8. A
+larger η lowers both the LPIPS and the CLIP score of both models. At several settings, JBiFM achieves both
+a lower LPIPS and a higher CLIP score than BiFM with a stronger guidance. For example, at 16 NFEs,
+JBiFM with η = 0.6 reaches 0.133 LPIPS and 22.81 CLIP, while BiFM with η = 0.7 reaches 0.134 LPIPS
+and 22.61 CLIP. Hence, the lower CLIP score of JBiFM at a fixed η reflects its stronger preservation of the
+unedited region rather than weaker editing.
+17
+
+
+Table 10 PIE-Bench LPIPS of the unedited region and CLIP score of the edit for BiFM and JBiFM, trained with
+p = 1, across the RF-Inversion editing guidance η. All other settings are as in Table 5. A larger η keeps more of the
+source image.
+NFE 8
+NFE 16
+BiFM
+JBiFM
+BiFM
+JBiFM
+η
+LPIPS ↓
+CLIP ↑
+LPIPS ↓
+CLIP ↑
+LPIPS ↓
+CLIP ↑
+LPIPS ↓
+CLIP ↑
+0.3
+0.256
+23.08
+0.218
+23.01
+0.242
+23.55
+0.204
+23.55
+0.4
+0.210
+22.93
+0.179
+22.78
+0.199
+23.51
+0.173
+23.36
+0.5
+0.170
+22.70
+0.150
+22.54
+0.167
+23.25
+0.149
+23.07
+0.6
+0.145
+22.41
+0.133
+22.34
+0.146
+22.94
+0.133
+22.81
+0.7
+0.133
+22.20
+0.125
+22.18
+0.134
+22.61
+0.124
+22.50
+0.8
+0.128
+21.98
+0.120
+21.89
+0.129
+22.37
+0.120
+22.29
+D.3
+Stroke-to-Image Generation
+We conduct stroke-to-image generation experiments using the few-step distilled models employing RF-Inversion
+[21]. Table 9 shows the performance comparison of the few-step distilled models on the stroke-to-image
+generation using models trained with adaptive weighting p = 1.0 for 32K steps. We infer using a guidance
+value of 4 for the few-step models and for SD3-Medium [31], which also runs at 512×512. It may be observed
+that our method has the best L2 on both bedroom and church strokes at every step count, and the best
+bedroom KID. The results indicate that our method is the most faithful to the strokes among the few-step
+distilled models, with realism comparable to or better than other methods.
+Figure 7 Additional PIE-Bench edits with RF-Inversion. The students use adaptive weighting p = 1, guidance 4 and 8
+steps, and SD3-Medium uses classifier-free guidance of 4 and 28 steps.
+D.4
+Additional Samples
+Figure 7 shows additional PIE-Bench edits and Figure 8 shows additional stroke-to-image results.
+E
+Impact of Adaptive Weighting
+We conduct an ablation study to evaluate the impact of adaptive weighting on the performance of our few-step
+distilled models. Unlike ImageNet [13], where each model is trained from scratch for 400K iterations, adapting
+SD3 [31] models to few-step generation comes with a challenge. Particularly, given the billion parameter scale
+18
+
+
+Figure 8 Additional stroke-to-image results with RF-Inversion on LSUN bedroom and church strokes. The students use
+adaptive weighting p = 1, guidance 4 and 8 steps, and SD3-Medium uses classifier-free guidance of 4 and 28 steps, all
+at 512×512.
+of SD3, end-to-end fine-tuning requires significant computational resources and time. Additionally, given SD3
+is a state-of-the-art text-to-image model that achieves high-quality image generation at high NFEs, adapting it
+to few-step generation in a few iterations with a small number of parameters such as LoRA [8] is a challenging
+task.
+We leverage the adaptive weighting of the MeanFlow loss [53, 52] to address this challenge. Only LMF is
+weighted, by 1/sg(e + 10−3)p, where e is the per-sample squared error summed over the latent elements. At
+adaptive weighting p = 1.0, this scales each per-sample MeanFlow loss to about 1.0, while lower adaptive
+weighting values penalize higher losses. Lower adaptive weighting values therefore result in large loss values
+and high gradient norms.
+Table 11 shows the performance comparison of the models trained with different adaptive weighting values p
+for 32K steps. It may be observed that the models trained with lower adaptive weighting values p = 0.5 and
+p = 0.75 perform better than the models trained with p = 1.0 at 1 and 2 steps, while at 8 and 50 steps p = 1
+is best for every objective. Additionally, at adaptive weighting p = 0.5, BiFM trails MeanFlow at every step
+count, and JBiFM trails it at every step count except 4. Similarly, Table 12 compares PIE-Bench editing at
+p = 1 and p = 0.75. JBiFM’s editing lead over BiFM shrinks at p = 0.75, and at 4 steps BiFM has the higher
+PSNR and SSIM.
+We hypothesize that the high loss values and gradient norms at lower p make it difficult for the model to
+learn the consistency terms effectively. Table 13 shows the ratio of the gradient norm of the consistency terms
+to that of the MeanFlow term, in percent, for the BiFM and JBiFM students trained with each p, at fixed
+times t with r = t/2 on 100 COCO-5K images. At p = 1, the gradient of the consistency terms is 5% to 70%
+of that of the MeanFlow term for t ≤0.8 and exceeds it at t = 1, while at p = 0.75 it falls below 4% and at
+p = 0.5 below 0.2% at every t.
+19
+
+
+Table 11 COCO-5K FID of the students for each
+adaptive weighting p with guidance values of 4.0. All
+nine were trained for 32,000 steps. For each p and
+NFE, the best objective is in bold.
+p
+Objective
+NFE 1
+2
+4
+8
+50
+1.0
+MeanFlow
+159.55
+55.38
+28.68
+26.58
+28.53
+BiFM
+155.90
+53.14
+26.80
+25.86
+28.84
+JBiFM
+175.69
+51.65
+26.27
+25.12
+28.31
+0.75
+MeanFlow
+62.34
+32.80
+27.61
+26.86
+28.93
+BiFM
+57.02
+33.00
+26.34
+27.01
+29.14
+JBiFM
+49.50
+28.32
+25.39
+26.68
+28.69
+0.5
+MeanFlow
+46.29
+25.15
+28.88
+28.48
+29.03
+BiFM
+53.84
+31.87
+30.10
+29.42
+29.38
+JBiFM
+57.03
+28.94
+26.93
+28.69
+29.48
+Table 12 PIE-Bench editing of the students trained with
+adaptive weighting p = 1 and p = 0.75, with RF-Inversion
+as in Table 5. For each p and NFE, the best value is in bold
+and the second best is underlined.
+p
+Model
+NFE LPIPS ↓PSNR ↑SSIM ↑CLIP ↑
+1.0
+MeanFlow
+8
+0.211
+18.46
+0.732
+22.72
+BiFM
+8
+0.170
+19.04
+0.771
+22.70
+JBiFM
+8
+0.150
+19.67
+0.783
+22.54
+MeanFlow
+4
+0.276
+17.83
+0.692
+21.38
+BiFM
+4
+0.233
+18.67
+0.720
+21.88
+JBiFM
+4
+0.225
+19.01
+0.720
+21.63
+0.75
+MeanFlow
+8
+0.214
+18.52
+0.729
+22.50
+BiFM
+8
+0.201
+18.47
+0.743
+22.83
+JBiFM
+8
+0.195
+18.51
+0.742
+22.79
+MeanFlow
+4
+0.274
+18.18
+0.695
+21.33
+BiFM
+4
+0.266
+18.17
+0.695
+21.89
+JBiFM
+4
+0.265
+17.99
+0.694
+21.83
+Table 13 Ratio of the gradient norm of the consistency terms to that of the MeanFlow term, in percent, for the BiFM
+and JBiFM students trained with each p, at fixed times t with r = t/2. Each entry is the median over 100 COCO-5K
+images, each evaluated as a batch of one, with the MeanFlow loss weighted by the p the student was trained with.
+BiFM
+JBiFM
+t
+p = 1
+p = 0.75
+p = 0.5
+p = 1
+p = 0.75
+p = 0.5
+0.2
+11
+1.8
+0.12
+22
+0.81
+0.063
+0.4
+6.5
+0.46
+0.070
+5.2
+0.54
+0.10
+0.6
+12
+0.66
+0.048
+45
+0.40
+0.076
+0.8
+5.9
+0.32
+0.021
+70
+0.97
+0.022
+1.0
+238
+0.87
+0.0025
+815
+3.5
+0.021
+F
+Limitations and Future Work
+While we explored the impacts of various higher-order terms through 2D datasets, we did not explore the
+effects of higher-order terms on image datasets such as ImageNet [13], except for JBiFM. Additionally, our
+experiments relied on adapting a state-of-the-art image generation model such as SD3 [31] to a few-step
+model with LoRA [8] adapters. This leaves a gap in understanding the effects of higher-order terms when a
+text-to-image model is trained from scratch rather than adapted. Additionally, our text-to-image experiments
+involve only 32,000 training steps with a batch size of 32. Understanding the effects of higher-order terms on
+larger datasets with longer training schedules is an important direction for future work. Our higher-order
+terms are built on the foundations of MeanFlow [53] and BiFM [51] and require additional computation
+during training. Improved formulations such as iMF [10], which predict the instantaneous velocity alongside
+the average velocity, could reduce this computation, as the target velocity of the higher-order term would
+come from the same forward pass, and are another important direction for future work.
+20
+
+
+LLM Usage Statement
+LLMs and other generative AI tools were used in this work. The tools used were LLM-based coding agents
+(Claude Code and OpenCode, driven by Anthropic Claude and Z.ai GLM models), OpenAI GPT models,
+and Google Gemini models, accessed via public APIs and internally hosted deployments. They were used
+for writing and editing text (language, restructuring, drafting prose), related work and citations, code and
+implementation, experiments (design and execution results), data (dataset creation, annotation), and figures
+and diagrams. No LLM or generative AI tool was involved in the research ideas, hypotheses, claims, or
+conclusions. The authors take full responsibility for the content of this paper.
+Acknowledgments
+This research was sponsored by grant number 2019844 from the National Science Foundation AI Institute
+for Foundations of Machine Learning (IFML). The authors thank the Texas Advanced Computing Center
+(TACC) at The University of Texas at Austin for providing HPC resources that have contributed to the
+research results reported in this paper. URL: http://www.tacc.utexas.edu.
+References
+[1] Alec Radford and Jong Wook Kim and Chris Hallacy and Aditya Ramesh and Gabriel Goh and Sandhini Agarwal
+and Girish Sastry and Amanda Askell and Pamela Mishkin and Jack Clark and Gretchen Krueger and Ilya
+Sutskever. Learning Transferable Visual Models From Natural Language Supervision. In Proceedings of the 38th
+International Conference on Machine Learning, ICML 2021, 18-24 July 2021, Virtual Event, pages 8748–8763,
+2021.
+[2] Amir Hertz and Ron Mokady and Jay Tenenbaum and Kfir Aberman and Yael Pritch and Daniel Cohen-Or.
+Prompt-to-Prompt Image Editing with Cross-Attention Control. 2023.
+[3] Amirmojtaba Sabour and Sanja Fidler and Karsten Kreis. Align Your Flow: Scaling Continuous-Time Flow Map
+Distillation. 2025.
+[4] Bram Wallace and Akash Gokul and Nikhil Naik. EDICT: Exact Diffusion Inversion via Coupled Transformations.
+pages 22532–22541, 2023.
+[5] Cheng Lu and Yang Song. Simplifying, Stabilizing and Scaling Continuous-time Consistency Models. In The
+Thirteenth International Conference on Learning Representations, ICLR 2025, Singapore, April 24-28, 2025, 2025.
+[6] Clément Chadebec and Onur Tasar and Eyal Benaroche and Benjamin Aubin. Flash Diffusion: Accelerating Any
+Conditional Diffusion Model for Few Steps Image Generation. In Thirty-Ninth AAAI Conference on Artificial
+Intelligence, Thirty-Seventh Conference on Innovative Applications of Artificial Intelligence, Fifteenth Symposium
+on Educational Advances in Artificial Intelligence, AAAI 2025, Philadelphia, PA, USA, February 25 - March 4,
+2025, pages 15686–15695, 2025.
+[7] Daniel Garibi and Or Patashnik and Andrey Voynov and Hadar Averbuch-Elor and Daniel Cohen-Or. ReNoise:
+Real Image Inversion Through Iterative Noising. 15072:395–413, 2024.
+[8] Edward J. Hu and Yelong Shen and Phillip Wallis and Zeyuan Allen-Zhu and Yuanzhi Li and Shean Wang and Lu
+Wang and Weizhu Chen. LoRA: Low-Rank Adaptation of Large Language Models. In The Tenth International
+Conference on Learning Representations, ICLR 2022, Virtual Event, April 25-29, 2022, 2022.
+[9] Fan Bao and Chongxuan Li and Yue Cao and Jun Zhu. All are Worth Words: a ViT Backbone for Score-based
+Diffusion Models. 2022.
+[10] Zhengyang Geng, Yiyang Lu, Zongze Wu, Eli Shechtman, J. Zico Kolter, and Kaiming He. Improved mean flows:
+On the challenges of fastforward generative models. In IEEE/CVF Conference on Computer Vision and Pattern
+Recognition, CVPR 2026, Denver, CO, USA, June 3-7, 2026, pages 30467–30476. Computer Vision Foundation,
+2026.
+[11] Gilad Deutch and Rinon Gal and Daniel Garibi and Or Patashnik and Daniel Cohen-Or. TurboEdit: Text-Based
+Image Editing Using Few-Step Diffusion Models. pages 41:1–41:12, 2024.
+21
+
+
+[12] Ho, Jonathan and Jain, Ajay and Abbeel, Pieter. Denoising diffusion probabilistic models. pages 6840–6851, 2020.
+[13] Jia Deng and Wei Dong and Richard Socher and Li-Jia Li and Kai Li and Li Fei-Fei. ImageNet: A large-scale
+hierarchical image database. In 2009 IEEE Computer Society Conference on Computer Vision and Pattern
+Recognition (CVPR 2009), 20-25 June 2009, Miami, Florida, USA, pages 248–255, 2009.
+[14] Jiaming Song and Chenlin Meng and Stefano Ermon. Denoising Diffusion Implicit Models. In International
+Conference on Learning Representations, 2021.
+[15] Jiangshan Wang and Junfu Pu and Zhongang Qi and Jiayi Guo and Yue Ma and Nisha Huang and Yuxin Chen
+and Xiu Li and Ying Shan. Taming Rectified Flow for Inversion and Editing. In Forty-second International
+Conference on Machine Learning, ICML 2025, Vancouver, BC, Canada, July 13-19, 2025, 2025.
+[16] Kevin Frans and Danijar Hafner and Sergey Levine and Pieter Abbeel. One Step Diffusion via Shortcut Models.
+In The Thirteenth International Conference on Learning Representations, ICLR 2025, Singapore, April 24-28,
+2025, 2025.
+[17] Black Forest Labs, Stephen Batifol, Andreas Blattmann, Frederic Boesel, Saksham Consul, Cyril Diagne, Tim
+Dockhorn, Jack English, Zion English, Patrick Esser, Sumith Kulal, Kyle Lacey, Yam Levi, Cheng Li, Dominik
+Lorenz, Jonas Müller, Dustin Podell, Robin Rombach, Harry Saini, Axel Sauer, and Luke Smith. FLUX.1 Kontext:
+Flow Matching for In-Context Image Generation and Editing in Latent Space. CoRR, abs/2506.15742, 2025.
+[18] Liangchen Li and Jiajun He. Bidirectional consistency models. In ICML 2024 Workshop on Structured Probabilistic
+Inference & Generative Modeling, 2024.
+[19] Linqi Zhou and Mathias Parger and Ayaan Haque and Jiaming Song. Terminal Velocity Matching. 2026.
+[20] Linqi Zhou and Stefano Ermon and Jiaming Song. Inductive Moment Matching. 267, 2025.
+[21] Litu Rout and Yujia Chen and Nataniel Ruiz and Constantine Caramanis and Sanjay Shakkottai and Wen-Sheng
+Chu. Semantic Image Inversion and Editing using Rectified Stochastic Differential Equations. 2025.
+[22] Cheng Lu, Yuhao Zhou, Fan Bao, Jianfei Chen, Chongxuan Li, and Jun Zhu. DPM-Solver: A Fast ODE Solver
+for Diffusion Probabilistic Model Sampling in Around 10 Steps. In Advances in Neural Information Processing
+Systems 35: Annual Conference on Neural Information Processing Systems 2022, NeurIPS 2022, New Orleans,
+LA, USA, November 28 - December 9, 2022, 2022.
+[23] Mang Ning and Enver Sangineto and Angelo Porrello and Simone Calderara and Rita Cucchiara. Input Perturbation
+Reduces Exposure Bias in Diffusion Models. In International Conference on Machine Learning, ICML 2023,
+23-29 July 2023, Honolulu, Hawaii, USA, pages 26245–26265, 2023.
+[24] Martin Heusel and Hubert Ramsauer and Thomas Unterthiner and Bernhard Nessler and Sepp Hochreiter.
+GANs Trained by a Two Time-Scale Update Rule Converge to a Local Nash Equilibrium. In Advances in Neural
+Information Processing Systems 30: Annual Conference on Neural Information Processing Systems 2017, December
+4-9, 2017, Long Beach, CA, USA, pages 6626–6637, 2017.
+[25] Michael S. Albergo and Eric Vanden-Eijnden. Building Normalizing Flows with Stochastic Interpolants. In The
+Eleventh International Conference on Learning Representations, ICLR 2023, Kigali, Rwanda, May 1-5, 2023,
+2023.
+[26] Nanye Ma and Mark Goldstein and Michael S. Albergo and Nicholas M. Boffi and Eric Vanden-Eijnden and
+Saining Xie. SiT: Exploring Flow and Diffusion-Based Generative Models with Scalable Interpolant Transformers.
+In Computer Vision - ECCV 2024 - 18th European Conference, Milan, Italy, September 29-October 4, 2024,
+Proceedings, Part LXXVII, pages 23–40, 2024.
+[27] Narek Tumanyan and Michal Geyer and Shai Bagon and Tali Dekel. Plug-and-Play Diffusion Features for
+Text-Driven Image-to-Image Translation. pages 1921–1930, 2023.
+[28] Nicholas M. Boffi and Michael S. Albergo and Eric Vanden-Eijnden. How to build a consistency model: Learning
+flow maps via self-distillation. In Advances in Neural Information Processing Systems 38: Annual Conference on
+Neural Information Processing Systems 2025, NeurIPS 2025, San Diego, CA, USA, December 2-7, 2025 / Mexico
+City, Mexico, November 30 - December 5, 2025, 2025.
+[29] Nicholas Matthew Boffi and Michael Samuel Albergo and Eric Vanden-Eijnden. Flow map matching with stochastic
+interpolants: A mathematical framework for consistency models. Trans. Mach. Learn. Res., 2025, 2025.
+[30] Nikita Starodubcev and Mikhail Khoroshikh and Artem Babenko and Dmitry Baranchuk. Invertible Consistency
+Distillation for Text-Guided Image Editing in Around 7 Steps. 2024.
+22
+
+
+[31] Patrick Esser and Sumith Kulal and Andreas Blattmann and Rahim Entezari and Jonas Müller and Harry Saini
+and Yam Levi and Dominik Lorenz and Axel Sauer and Frederic Boesel and Dustin Podell and Tim Dockhorn
+and Zion English and Robin Rombach. Scaling Rectified Flow Transformers for High-Resolution Image Synthesis.
+In Forty-first International Conference on Machine Learning, ICML 2024, Vienna, Austria, July 21-27, 2024,
+pages 12606–12633, 2024.
+[32] Dustin Podell, Zion English, Kyle Lacey, Andreas Blattmann, Tim Dockhorn, Jonas Müller, Joe Penna, and
+Robin Rombach. SDXL: improving latent diffusion models for high-resolution image synthesis. In The Twelfth
+International Conference on Learning Representations, ICLR 2024, Vienna, Austria, May 7-11, 2024, 2024.
+[33] Richard Zhang and Phillip Isola and Alexei A. Efros and Eli Shechtman and Oliver Wang. The Unreasonable
+Effectiveness of Deep Features as a Perceptual Metric. In 2018 IEEE Conference on Computer Vision and Pattern
+Recognition, CVPR 2018, Salt Lake City, UT, USA, June 18-22, 2018, pages 586–595, 2018.
+[34] Robin Rombach and Andreas Blattmann and Dominik Lorenz and Patrick Esser and Björn Ommer. High-
+Resolution Image Synthesis with Latent Diffusion Models. In IEEE/CVF Conference on Computer Vision and
+Pattern Recognition, CVPR 2022, New Orleans, LA, USA, June 18-24, 2022, pages 10674–10685, 2022.
+[35] Ron Mokady and Amir Hertz and Kfir Aberman and Yael Pritch and Daniel Cohen-Or. Null-text Inversion for
+Editing Real Images using Guided Diffusion Models. pages 6038–6047, 2023.
+[36] Samy Bengio and Oriol Vinyals and Navdeep Jaitly and Noam Shazeer. Scheduled Sampling for Sequence
+Prediction with Recurrent Neural Networks. pages 1171–1179, 2015.
+[37] Song, Yang and Dhariwal, Prafulla and Chen, Mark and Sutskever, Ilya. Consistency Models. In Proceedings of
+the 40th International Conference on Machine Learning, pages 32211–32252, 2023.
+[38] Tim Brooks and Aleksander Holynski and Alexei A. Efros. InstructPix2Pix: Learning to Follow Image Editing
+Instructions. In IEEE/CVF Conference on Computer Vision and Pattern Recognition, CVPR 2023, Vancouver,
+BC, Canada, June 17-24, 2023, pages 18392–18402, 2023.
+[39] Tim Salimans and Jonathan Ho. Progressive Distillation for Fast Sampling of Diffusion Models. In The Tenth
+International Conference on Learning Representations, ICLR 2022, Virtual Event, April 25-29, 2022, 2022.
+[40] Trong-Tung Nguyen and Quang Nguyen and Khoi Nguyen and Anh Tuan Tran and Cuong Pham. SwiftEdit:
+Lightning Fast Text-Guided Image Editing via One-Step Diffusion. pages 21492–21501, 2025.
+[41] Tsung-Yi Lin and Michael Maire and Serge J. Belongie and James Hays and Pietro Perona and Deva Ramanan
+and Piotr Dollár and C. Lawrence Zitnick. Microsoft COCO: Common Objects in Context. In Computer Vision -
+ECCV 2014 - 13th European Conference, Zurich, Switzerland, September 6-12, 2014, Proceedings, Part V, pages
+740–755, 2014.
+[42] William Peebles and Saining Xie. Scalable Diffusion Models with Transformers. In IEEE/CVF International
+Conference on Computer Vision, ICCV 2023, Paris, France, October 1-6, 2023, pages 4172–4182, 2023.
+[43] Xianhang Li and Haoqin Tu and Mude Hui and Zeyu Wang and Bingchen Zhao and Junfei Xiao and Sucheng
+Ren and Jieru Mei and Qing Liu and Huangjie Zheng and Yuyin Zhou and Cihang Xie. What If We Recaption
+Billions of Web Images with LLaMA-3? 267, 2025.
+[44] Xingchao Liu and Chengyue Gong and Qiang Liu. Flow Straight and Fast: Learning to Generate and Transfer
+Data with Rectified Flow. In The Eleventh International Conference on Learning Representations, ICLR 2023,
+Kigali, Rwanda, May 1-5, 2023, 2023.
+[45] Xuan Ju and Ailing Zeng and Yuxuan Bian and Shaoteng Liu and Qiang Xu. PnP Inversion: Boosting Diffusion-
+based Editing with 3 Lines of Code. In The Twelfth International Conference on Learning Representations, ICLR
+2024, Vienna, Austria, May 7-11, 2024, 2024.
+[46] Xun Huang and Zhengqi Li and Guande He and Mingyuan Zhou and Eli Shechtman. Self Forcing: Bridging
+the Train-Test Gap in Autoregressive Video Diffusion. In Advances in Neural Information Processing Systems
+38: Annual Conference on Neural Information Processing Systems 2025, NeurIPS 2025, San Diego, CA, USA,
+December 2-7, 2025 / Mexico City, Mexico, November 30 - December 5, 2025, 2025.
+[47] Ling Yang, Zixiang Zhang, Zhilong Zhang, Xingchao Liu, Minkai Xu, Wentao Zhang, Chenlin Meng, Stefano
+Ermon, and Bin Cui. Consistency flow matching: Defining straight flows with velocity consistency. CoRR,
+abs/2407.02398, 2024.
+23
+
+
+[48] Yang Song and Jascha Sohl-Dickstein and Diederik P. Kingma and Abhishek Kumar and Stefano Ermon and
+Ben Poole. Score-Based Generative Modeling through Stochastic Differential Equations. In 9th International
+Conference on Learning Representations, ICLR 2021, Virtual Event, Austria, May 3-7, 2021, 2021.
+[49] Yang Song and Prafulla Dhariwal. Improved Techniques for Training Consistency Models. In The Twelfth
+International Conference on Learning Representations, ICLR 2024, Vienna, Austria, May 7-11, 2024, 2024.
+[50] Yaron Lipman and Ricky T. Q. Chen and Heli Ben-Hamu and Maximilian Nickel and Matthew Le. Flow Matching
+for Generative Modeling. In The Eleventh International Conference on Learning Representations, ICLR 2023,
+Kigali, Rwanda, May 1-5, 2023, 2023.
+[51] Yasong Dai and Zeeshan Hayder and David Ahmedt-Aristizabal and Hongdong Li. BiFM: Bidirectional Flow
+Matching for Few-Step Image Editing and Generation. In IEEE/CVF Conference on Computer Vision and
+Pattern Recognition, CVPR 2026, Denver, CO, USA, June 3-7, 2026, pages 23325–23334, 2026.
+[52] Zhengyang Geng and Ashwini Pokle and Weijian Luo and Justin Lin and J. Zico Kolter. Consistency Models
+Made Easy. In The Thirteenth International Conference on Learning Representations, ICLR 2025, Singapore,
+April 24-28, 2025, 2025.
+[53] Zhengyang Geng and Mingyang Deng and Xingjian Bai and Zico Kolter and Kaiming He. Mean Flows for One-step
+Generative Modeling. 2025.
+[54] Zhou Wang and Alan C. Bovik and Hamid R. Sheikh and Eero P. Simoncelli. Image quality assessment: from
+error visibility to structural similarity. IEEE Trans. Image Process., 13(4):600–612, 2004.
+24
