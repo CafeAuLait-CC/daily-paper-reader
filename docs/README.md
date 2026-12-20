@@ -48,17 +48,17 @@
 <section class="dpr-home-dashboard-card dpr-home-report-card">
   <div class="dpr-home-dashboard-header">
     <div>
-      <span class="dpr-home-dashboard-kicker">2026-12-19</span>
+      <span class="dpr-home-dashboard-kicker">2026-12-20</span>
       <h3 class="dpr-home-dashboard-title">今日汇总</h3>
     </div>
-    <strong class="dpr-home-dashboard-count">共 2 篇</strong>
+    <strong class="dpr-home-dashboard-count">共 1 篇</strong>
   </div>
   <dl class="dpr-home-dashboard-stats">
     <div class="dpr-home-dashboard-stat"><dt>累计更新</dt><dd>1 次</dd></div>
     <div class="dpr-home-dashboard-stat"><dt>精读</dt><dd>0</dd></div>
-    <div class="dpr-home-dashboard-stat"><dt>速读</dt><dd>2</dd></div>
+    <div class="dpr-home-dashboard-stat"><dt>速读</dt><dd>1</dd></div>
   </dl>
-  <p class="dpr-home-dashboard-body">最近更新：2026-12-19 22:32:51 UTC<br>状态：成功</p>
+  <p class="dpr-home-dashboard-body">最近更新：2026-12-20 22:49:59 UTC<br>状态：成功</p>
 </section>
 <section class="dpr-home-dashboard-card dpr-home-brief-card">
   <div class="dpr-home-dashboard-header">
@@ -69,7 +69,9 @@
     <strong class="dpr-home-dashboard-count">AI</strong>
   </div>
   <div class="dpr-home-dashboard-body">
-<p>今日共扫描 2 篇论文，均为速读且评分同为 6.0，暂无精读。两篇都围绕生成模型效率与扩展性：一篇提出高阶双向一致性，用于少步 Flow Matching；另一篇用 Diffusion Forcing 实现稳定、无界的 3D Gaussian 场景生成。普通读者可优先关注少步采样的 Flow Matching 加速思路，后续可各挑一篇追踪实验细节。</p>
+<p>今日仅速读 1 篇论文，未安排精读，主题聚焦轨迹插补与预测。</p>
+<p>最值得看的是《MemoFlow》提出的记忆锚定流匹配思路，试图将耦合轨迹的插补与预测统一处理（6.0/10）。</p>
+<p>普通读者可先浏览其方法框架，若与自身场景相关，再进一步精读验证效果与适用性。</p>
   </div>
 </section>
 <section class="dpr-home-dashboard-card dpr-home-deep-card">
@@ -91,12 +93,12 @@
       <span class="dpr-home-dashboard-kicker">今日累计</span>
       <h3 class="dpr-home-dashboard-title">速读推荐</h3>
     </div>
-    <strong class="dpr-home-dashboard-count">2 篇</strong>
+    <strong class="dpr-home-dashboard-count">1 篇</strong>
   </div>
   <div class="dpr-home-dashboard-body">
-<ul class="dpr-home-dashboard-paper-list"><li><span class="dpr-home-dashboard-paper-title" title="There and Back Again: Higher-Order Bidirectional Consistency for Few-Step Flow Matching">There and Back Again: Higher-Order Bidirectional Consistency for Few-Step Flow Matching</span></li><li><span class="dpr-home-dashboard-paper-title" title="SceneRoll: Stable Unbounded 3D Gaussian Scene Generation with Diffusion Forcing">SceneRoll: Stable Unbounded 3D Gaussian Scene Generation with Diffusion Forcing</span></li></ul>
+<ul class="dpr-home-dashboard-paper-list"><li><span class="dpr-home-dashboard-paper-title" title="MemoFlow: Memory-Anchored Flow Matching for Coupled Trajectory Imputation and Forecasting">MemoFlow: Memory-Anchored Flow Matching for Coupled Trajectory Imputation and Forecasting</span></li></ul>
   </div>
-  <div class="dpr-home-dashboard-tags"><span class="dpr-home-dashboard-tag">dmg <strong>2</strong></span></div>
+  <div class="dpr-home-dashboard-tags"><span class="dpr-home-dashboard-tag">dmg <strong>1</strong></span></div>
 </section>
 </div>
 
