@@ -48,7 +48,7 @@
 <section class="dpr-home-dashboard-card dpr-home-report-card">
   <div class="dpr-home-dashboard-header">
     <div>
-      <span class="dpr-home-dashboard-kicker">2026-12-20</span>
+      <span class="dpr-home-dashboard-kicker">2026-12-22</span>
       <h3 class="dpr-home-dashboard-title">今日汇总</h3>
     </div>
     <strong class="dpr-home-dashboard-count">共 1 篇</strong>
@@ -58,7 +58,7 @@
     <div class="dpr-home-dashboard-stat"><dt>精读</dt><dd>0</dd></div>
     <div class="dpr-home-dashboard-stat"><dt>速读</dt><dd>1</dd></div>
   </dl>
-  <p class="dpr-home-dashboard-body">最近更新：2026-12-20 22:49:59 UTC<br>状态：成功</p>
+  <p class="dpr-home-dashboard-body">最近更新：2026-12-22 01:50:40 UTC<br>状态：成功</p>
 </section>
 <section class="dpr-home-dashboard-card dpr-home-brief-card">
   <div class="dpr-home-dashboard-header">
@@ -69,9 +69,9 @@
     <strong class="dpr-home-dashboard-count">AI</strong>
   </div>
   <div class="dpr-home-dashboard-body">
-<p>今日仅速读 1 篇论文，未安排精读，主题聚焦轨迹插补与预测。</p>
-<p>最值得看的是《MemoFlow》提出的记忆锚定流匹配思路，试图将耦合轨迹的插补与预测统一处理（6.0/10）。</p>
-<p>普通读者可先浏览其方法框架，若与自身场景相关，再进一步精读验证效果与适用性。</p>
+<p>今日仅速读1篇论文《Towards Continually Adaptable and Physically Grounded Motion Agents for Extended Reality》（6.0/10），精读为0。</p>
+<p>最值得关注的是XR运动智能体的“持续适应”与“物理接地”两个方向，但6.0分说明质量中等、需谨慎看待。</p>
+<p>建议普通读者先把它当作扩展现实运动智能体的入门线索，再检索同类研究交叉验证，暂不必投入精读时间。</p>
   </div>
 </section>
 <section class="dpr-home-dashboard-card dpr-home-deep-card">
@@ -96,7 +96,7 @@
     <strong class="dpr-home-dashboard-count">1 篇</strong>
   </div>
   <div class="dpr-home-dashboard-body">
-<ul class="dpr-home-dashboard-paper-list"><li><span class="dpr-home-dashboard-paper-title" title="MemoFlow: Memory-Anchored Flow Matching for Coupled Trajectory Imputation and Forecasting">MemoFlow: Memory-Anchored Flow Matching for Coupled Trajectory Imputation and Forecasting</span></li></ul>
+<ul class="dpr-home-dashboard-paper-list"><li><span class="dpr-home-dashboard-paper-title" title="Towards Continually Adaptable and Physically Grounded Motion Agents for Extended Reality">Towards Continually Adaptable and Physically Grounded Motion Agents for Extended Reality</span></li></ul>
   </div>
   <div class="dpr-home-dashboard-tags"><span class="dpr-home-dashboard-tag">dmg <strong>1</strong></span></div>
 </section>
