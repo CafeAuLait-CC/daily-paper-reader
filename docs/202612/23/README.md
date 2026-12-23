@@ -1,15 +1,13 @@
 # 日报 · 2026-12-23
 
-- 最近生成时间：2026-12-23 00:08:59 UTC
-- 今日累计更新：1 次
+- 最近生成时间：2026-12-23 23:46:25 UTC
+- 今日累计更新：2 次
 - 今日累计推荐总数：3
 - 精读区：1
 - 速读区：2
 
 ## 今日简报（AI）
-今日共精选3篇论文，重点精读了8.0分的VoronoiFlow，它用多假设流匹配实现多样且真实的人体运动预测。
-最值得关注的是人体运动预测中的“多样性”与“真实性”如何兼顾，以及流匹配在可控人形移动操作和图像视频生成中的拓展。
-普通读者可先读VoronoiFlow的精读解读，再速览另外两篇了解流匹配的应用边界。
+今日聚焦人体运动预测与生成：精读《VoronoiFlow》，速读人形机器人可控生成与流匹配的 rollout 端点监督。最值得看：VoronoiFlow 用多假设流匹配实现多样又真实的人体运动预测（8.0 分）；CoLM 展示文本驱动人形机器人行走与操作的可控生成（7.0 分）。普通读者可优先读 VoronoiFlow 的摘要，再按需看 CoLM，并持续关注流匹配在生成任务中的监督改进。
 
 ## 精读区
 1. [VoronoiFlow: Diverse yet Realistic Human Motion Prediction via Multi-Hypothesis Flow Matching](/202612/23/2612.32426v1-voronoiflow-diverse-yet-realistic-human-motion-prediction-via-multi-hypothesis-flow-matching) （8.0/10）
