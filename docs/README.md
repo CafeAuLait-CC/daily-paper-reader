@@ -48,17 +48,17 @@
 <section class="dpr-home-dashboard-card dpr-home-report-card">
   <div class="dpr-home-dashboard-header">
     <div>
-      <span class="dpr-home-dashboard-kicker">2026-12-23</span>
+      <span class="dpr-home-dashboard-kicker">2026-12-25</span>
       <h3 class="dpr-home-dashboard-title">今日汇总</h3>
     </div>
-    <strong class="dpr-home-dashboard-count">共 3 篇</strong>
+    <strong class="dpr-home-dashboard-count">共 4 篇</strong>
   </div>
   <dl class="dpr-home-dashboard-stats">
-    <div class="dpr-home-dashboard-stat"><dt>累计更新</dt><dd>2 次</dd></div>
-    <div class="dpr-home-dashboard-stat"><dt>精读</dt><dd>1</dd></div>
-    <div class="dpr-home-dashboard-stat"><dt>速读</dt><dd>2</dd></div>
+    <div class="dpr-home-dashboard-stat"><dt>累计更新</dt><dd>1 次</dd></div>
+    <div class="dpr-home-dashboard-stat"><dt>精读</dt><dd>0</dd></div>
+    <div class="dpr-home-dashboard-stat"><dt>速读</dt><dd>4</dd></div>
   </dl>
-  <p class="dpr-home-dashboard-body">最近更新：2026-12-23 23:46:25 UTC<br>状态：成功</p>
+  <p class="dpr-home-dashboard-body">最近更新：2026-12-25 00:04:16 UTC<br>状态：成功</p>
 </section>
 <section class="dpr-home-dashboard-card dpr-home-brief-card">
   <div class="dpr-home-dashboard-header">
@@ -69,7 +69,9 @@
     <strong class="dpr-home-dashboard-count">AI</strong>
   </div>
   <div class="dpr-home-dashboard-body">
-<p>今日聚焦人体运动预测与生成：精读《VoronoiFlow》，速读人形机器人可控生成与流匹配的 rollout 端点监督。最值得看：VoronoiFlow 用多假设流匹配实现多样又真实的人体运动预测（8.0 分）；CoLM 展示文本驱动人形机器人行走与操作的可控生成（7.0 分）。普通读者可优先读 VoronoiFlow 的摘要，再按需看 CoLM，并持续关注流匹配在生成任务中的监督改进。</p>
+<p>今天完成 4 篇速读、0 篇精读，重点看了钢琴手部动作生成与人群中的动作扩散引导两个方向。</p>
+<p>最值得关注的是《ReSpecMo》用检索式规格-运动引导生成钢琴手部动作（7.0），以及《AnticipSteer》在真实人群中做闭环预判式转向（7.0）；《See as I Move》探讨以人体运动做世界建模（6.0），可作为延伸。</p>
+<p>普通读者可以先从这两篇 7 分论文的图示和视频示例入手，感受动作生成的实际效果，再决定是否深入细节。</p>
   </div>
 </section>
 <section class="dpr-home-dashboard-card dpr-home-deep-card">
@@ -78,12 +80,12 @@
       <span class="dpr-home-dashboard-kicker">今日累计</span>
       <h3 class="dpr-home-dashboard-title">精读推荐</h3>
     </div>
-    <strong class="dpr-home-dashboard-count">1 篇</strong>
+    <strong class="dpr-home-dashboard-count">0 篇</strong>
   </div>
   <div class="dpr-home-dashboard-body">
-<ul class="dpr-home-dashboard-paper-list"><li><span class="dpr-home-dashboard-paper-title" title="VoronoiFlow: Diverse yet Realistic Human Motion Prediction via Multi-Hypothesis Flow Matching">VoronoiFlow: Diverse yet Realistic Human Motion Prediction via Multi-Hypothesis Flow Matching</span></li></ul>
+<p class="dpr-home-dashboard-empty">今日暂无推荐。</p>
   </div>
-  <div class="dpr-home-dashboard-tags"><span class="dpr-home-dashboard-tag">dmg <strong>1</strong></span></div>
+
 </section>
 <section class="dpr-home-dashboard-card dpr-home-skim-card">
   <div class="dpr-home-dashboard-header">
@@ -91,12 +93,12 @@
       <span class="dpr-home-dashboard-kicker">今日累计</span>
       <h3 class="dpr-home-dashboard-title">速读推荐</h3>
     </div>
-    <strong class="dpr-home-dashboard-count">2 篇</strong>
+    <strong class="dpr-home-dashboard-count">4 篇</strong>
   </div>
   <div class="dpr-home-dashboard-body">
-<ul class="dpr-home-dashboard-paper-list"><li><span class="dpr-home-dashboard-paper-title" title="CoLM: Controllable Generation for Text-Driven Humanoid Loco-Manipulation">CoLM: Controllable Generation for Text-Driven Humanoid Loco-Manipulation</span></li><li><span class="dpr-home-dashboard-paper-title" title="Rollout Endpoint Supervision for Image and Video Generation with Flow Matching">Rollout Endpoint Supervision for Image and Video Generation with Flow Matching</span></li></ul>
+<ul class="dpr-home-dashboard-paper-list"><li><span class="dpr-home-dashboard-paper-title" title="ReSpecMo: Retrieval Spec-Motion guided for Piano Hand Motion Generation">ReSpecMo: Retrieval Spec-Motion guided for Piano Hand Motion Generation</span></li><li><span class="dpr-home-dashboard-paper-title" title="AnticipSteer: Closed-Loop Anticipatory Steering of Motion Diffusion in Real Crowds">AnticipSteer: Closed-Loop Anticipatory Steering of Motion Diffusion in Real Crowds</span></li><li><span class="dpr-home-dashboard-paper-title" title="See as I Move, Move as I See: World Modeling with Human Motion">See as I Move, Move as I See: World Modeling with Human Motion</span></li></ul>
   </div>
-  <div class="dpr-home-dashboard-tags"><span class="dpr-home-dashboard-tag">dmg <strong>2</strong></span></div>
+  <div class="dpr-home-dashboard-tags"><span class="dpr-home-dashboard-tag">dmg <strong>4</strong></span></div>
 </section>
 </div>
 
