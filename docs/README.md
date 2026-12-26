@@ -48,17 +48,17 @@
 <section class="dpr-home-dashboard-card dpr-home-report-card">
   <div class="dpr-home-dashboard-header">
     <div>
-      <span class="dpr-home-dashboard-kicker">2026-12-25</span>
+      <span class="dpr-home-dashboard-kicker">2026-12-26</span>
       <h3 class="dpr-home-dashboard-title">今日汇总</h3>
     </div>
-    <strong class="dpr-home-dashboard-count">共 7 篇</strong>
+    <strong class="dpr-home-dashboard-count">共 1 篇</strong>
   </div>
   <dl class="dpr-home-dashboard-stats">
-    <div class="dpr-home-dashboard-stat"><dt>累计更新</dt><dd>2 次</dd></div>
-    <div class="dpr-home-dashboard-stat"><dt>精读</dt><dd>1</dd></div>
-    <div class="dpr-home-dashboard-stat"><dt>速读</dt><dd>6</dd></div>
+    <div class="dpr-home-dashboard-stat"><dt>累计更新</dt><dd>1 次</dd></div>
+    <div class="dpr-home-dashboard-stat"><dt>精读</dt><dd>0</dd></div>
+    <div class="dpr-home-dashboard-stat"><dt>速读</dt><dd>1</dd></div>
   </dl>
-  <p class="dpr-home-dashboard-body">最近更新：2026-12-25 23:48:21 UTC<br>状态：成功</p>
+  <p class="dpr-home-dashboard-body">最近更新：2026-12-26 22:56:29 UTC<br>状态：成功</p>
 </section>
 <section class="dpr-home-dashboard-card dpr-home-brief-card">
   <div class="dpr-home-dashboard-header">
@@ -69,7 +69,9 @@
     <strong class="dpr-home-dashboard-count">AI</strong>
   </div>
   <div class="dpr-home-dashboard-body">
-<p>今天完成 7 篇论文筛选，精读 1 篇、速读 6 篇，重点覆盖运动生成、人体状态建模与生成模型训练信号三个方向。最值得看的是获 8.0 分的《AnticipSteer》：它把运动扩散模型放进真实人群，用闭环前瞻式引导提升避让表现；另外，钢琴手部运动生成（ReSpecMo）和骨架 token 三模态状态建模（TriCycleJEPA）也以 7.0 分紧随其后。普通读者可先看《AnticipSteer》的闭环前瞻思路，再浏览 ReSpecMo 的检索式引导做法，留意其迁移到机器人或动画场景的可行性。</p>
+<p>今日仅速读 1 篇，聚焦文本驱动的人形机器人动作控制，暂未进入精读。</p>
+<p>唯一亮点是《SSPARC：稳定流式并行文本到动作人形机器人控制器》（6.0/10），可关注“流式+并行”架构如何兼顾实时性与稳定性这一方向。</p>
+<p>普通读者可先浏览该文摘要与架构图，若关注人形机器人实时控制再决定是否深入精读。</p>
   </div>
 </section>
 <section class="dpr-home-dashboard-card dpr-home-deep-card">
@@ -78,12 +80,12 @@
       <span class="dpr-home-dashboard-kicker">今日累计</span>
       <h3 class="dpr-home-dashboard-title">精读推荐</h3>
     </div>
-    <strong class="dpr-home-dashboard-count">1 篇</strong>
+    <strong class="dpr-home-dashboard-count">0 篇</strong>
   </div>
   <div class="dpr-home-dashboard-body">
-<ul class="dpr-home-dashboard-paper-list"><li><span class="dpr-home-dashboard-paper-title" title="AnticipSteer: Closed-Loop Anticipatory Steering of Motion Diffusion in Real Crowds">AnticipSteer: Closed-Loop Anticipatory Steering of Motion Diffusion in Real Crowds</span></li></ul>
+<p class="dpr-home-dashboard-empty">今日暂无推荐。</p>
   </div>
-  <div class="dpr-home-dashboard-tags"><span class="dpr-home-dashboard-tag">dmg <strong>1</strong></span></div>
+
 </section>
 <section class="dpr-home-dashboard-card dpr-home-skim-card">
   <div class="dpr-home-dashboard-header">
@@ -91,12 +93,12 @@
       <span class="dpr-home-dashboard-kicker">今日累计</span>
       <h3 class="dpr-home-dashboard-title">速读推荐</h3>
     </div>
-    <strong class="dpr-home-dashboard-count">6 篇</strong>
+    <strong class="dpr-home-dashboard-count">1 篇</strong>
   </div>
   <div class="dpr-home-dashboard-body">
-<ul class="dpr-home-dashboard-paper-list"><li><span class="dpr-home-dashboard-paper-title" title="ReSpecMo: Retrieval Spec-Motion guided for Piano Hand Motion Generation">ReSpecMo: Retrieval Spec-Motion guided for Piano Hand Motion Generation</span></li><li><span class="dpr-home-dashboard-paper-title" title="TriCycleJEPA: Committing Skeleton Tokens to a Recurrent Tri-Modal Human State">TriCycleJEPA: Committing Skeleton Tokens to a Recurrent Tri-Modal Human State</span></li><li><span class="dpr-home-dashboard-paper-title" title="Rollout Endpoint Supervision for Image and Video Generation with Flow Matching">Rollout Endpoint Supervision for Image and Video Generation with Flow Matching</span></li></ul>
+<ul class="dpr-home-dashboard-paper-list"><li><span class="dpr-home-dashboard-paper-title" title="SSPARC: Stable Streaming Parallel Text-to-Motion Humanoid Robot Controller">SSPARC: Stable Streaming Parallel Text-to-Motion Humanoid Robot Controller</span></li></ul>
   </div>
-  <div class="dpr-home-dashboard-tags"><span class="dpr-home-dashboard-tag">dmg <strong>6</strong></span></div>
+  <div class="dpr-home-dashboard-tags"><span class="dpr-home-dashboard-tag">dmg <strong>1</strong></span></div>
 </section>
 </div>
 
