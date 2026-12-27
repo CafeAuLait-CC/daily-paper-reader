@@ -48,7 +48,7 @@
 <section class="dpr-home-dashboard-card dpr-home-report-card">
   <div class="dpr-home-dashboard-header">
     <div>
-      <span class="dpr-home-dashboard-kicker">2026-12-26</span>
+      <span class="dpr-home-dashboard-kicker">2026-12-27</span>
       <h3 class="dpr-home-dashboard-title">今日汇总</h3>
     </div>
     <strong class="dpr-home-dashboard-count">共 1 篇</strong>
@@ -58,7 +58,7 @@
     <div class="dpr-home-dashboard-stat"><dt>精读</dt><dd>0</dd></div>
     <div class="dpr-home-dashboard-stat"><dt>速读</dt><dd>1</dd></div>
   </dl>
-  <p class="dpr-home-dashboard-body">最近更新：2026-12-26 22:56:29 UTC<br>状态：成功</p>
+  <p class="dpr-home-dashboard-body">最近更新：2026-12-27 22:40:12 UTC<br>状态：成功</p>
 </section>
 <section class="dpr-home-dashboard-card dpr-home-brief-card">
   <div class="dpr-home-dashboard-header">
@@ -69,9 +69,9 @@
     <strong class="dpr-home-dashboard-count">AI</strong>
   </div>
   <div class="dpr-home-dashboard-body">
-<p>今日仅速读 1 篇，聚焦文本驱动的人形机器人动作控制，暂未进入精读。</p>
-<p>唯一亮点是《SSPARC：稳定流式并行文本到动作人形机器人控制器》（6.0/10），可关注“流式+并行”架构如何兼顾实时性与稳定性这一方向。</p>
-<p>普通读者可先浏览该文摘要与架构图，若关注人形机器人实时控制再决定是否深入精读。</p>
+<p>今天只速读了 1 篇、精读 0 篇，主题是手物交互场景下视频与 4D 几何的联合生成（HOI-World，6.0/10），整体信息量偏轻。</p>
+<p>最值得留意的是它把“视频生成”和“4D 手部—物体几何”放在同一框架里做联合建模，但 6 分说明效果与实用性仍待验证，建议先看演示视频和实验部分，再判断是否值得跟进。</p>
+<p>普通读者可先把它当作“HOI 视频生成”方向的一条参考线索收藏，等有更完整评测或代码放出后再深入了解。</p>
   </div>
 </section>
 <section class="dpr-home-dashboard-card dpr-home-deep-card">
@@ -96,7 +96,7 @@
     <strong class="dpr-home-dashboard-count">1 篇</strong>
   </div>
   <div class="dpr-home-dashboard-body">
-<ul class="dpr-home-dashboard-paper-list"><li><span class="dpr-home-dashboard-paper-title" title="SSPARC: Stable Streaming Parallel Text-to-Motion Humanoid Robot Controller">SSPARC: Stable Streaming Parallel Text-to-Motion Humanoid Robot Controller</span></li></ul>
+<ul class="dpr-home-dashboard-paper-list"><li><span class="dpr-home-dashboard-paper-title" title="HOI-World: Joint Video and 4D Geometry Generation for Hand-Object Interaction">HOI-World: Joint Video and 4D Geometry Generation for Hand-Object Interaction</span></li></ul>
   </div>
   <div class="dpr-home-dashboard-tags"><span class="dpr-home-dashboard-tag">dmg <strong>1</strong></span></div>
 </section>
